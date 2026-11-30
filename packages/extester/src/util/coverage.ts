@@ -10,7 +10,13 @@ import { Report } from 'c8';
 import { randomUUID } from 'crypto';
 import { promises as fs, mkdirSync, readFileSync } from 'fs';
 import { tmpdir } from 'os';
-import { join } from 'path';
+import { dirname, join } from 'path';
+import { COVERAGE_FILE_ENV } from './coverageRequest';
+/** The part of c8's `Report` that gives the Istanbul coverage map of the report. */
+interface CoverageMapSource {
+	getCoverageMapFromAllCoverageFiles(): Promise<{ toJSON(): unknown }>;
+}
+
 /**
  * Manages collecting coverage data from test runs. All runs, regardless of
  * platform, expect coverage data given in the V8 coverage format. We then
@@ -92,11 +98,27 @@ export class Coverage {
 			(report as any).exclude.relativePath = false;
 
 			await report.run();
+			await this.writeCoverageMap(report);
 		} catch (e) {
 			// throw new CliExpectedError(
 			throw new Error(`Coverage report generated failed, please file an issue with original reports located in ${this.targetDir}:\n\n${e}`);
 		}
 
 		await fs.rm(this.targetDir, { recursive: true, force: true });
+	}
+
+	/**
+	 * Writes the coverage map to the file named by `EXTESTER_COVERAGE_FILE`, when it is set.
+	 * c8 keeps the map it built for the report, so this does not convert the V8 data again.
+	 */
+	private async writeCoverageMap(report: Report): Promise<void> {
+		const file = process.env[COVERAGE_FILE_ENV]?.trim();
+		if (!file) {
+			return;
+		}
+		// Not in c8's type declarations, but public: c8's own `check-coverage` uses it after a report.
+		const map = await (report as unknown as CoverageMapSource).getCoverageMapFromAllCoverageFiles();
+		await fs.mkdir(dirname(file), { recursive: true });
+		await fs.writeFile(file, JSON.stringify(map.toJSON()));
 	}
 }

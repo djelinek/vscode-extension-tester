@@ -26,6 +26,7 @@ import pjson from '../package.json';
 import { globSync } from 'glob';
 import { expandTestFiles, withLocators } from './suite/runner';
 import { assertTypeScriptLoader } from './util/typescript';
+import { isCoverageRequested } from './util/coverageRequest';
 
 /** Returns true when the string contains at least one glob special character. */
 function isGlobPattern(p: string): boolean {
@@ -120,7 +121,7 @@ export class ExTester {
 		extensionsDir?: string,
 		coverage?: boolean,
 	) {
-		this.code = new CodeUtil(storageFolder, releaseType, extensionsDir, coverage);
+		this.code = new CodeUtil(storageFolder, releaseType, extensionsDir, coverage || isCoverageRequested());
 		this.chrome = new DriverUtil(storageFolder);
 	}
 
