@@ -333,8 +333,10 @@ export class TestExplorer implements vscode.Disposable {
 		try {
 			const map = await readCoverageMap(file);
 			if (map) {
-				mergeCoverageMaps(coverage, map);
-				this.logger.debug(`Testing view: coverage of ${Object.keys(map).length} files from ${label}.`);
+				// c8 also reports files outside the project, such as a built-in extension of the VS Code under test.
+				const own = Object.fromEntries(Object.entries(map).filter(([source]) => vscode.workspace.getWorkspaceFolder(vscode.Uri.file(source))));
+				mergeCoverageMaps(coverage, own);
+				this.logger.debug(`Testing view: coverage of ${Object.keys(own).length} of ${Object.keys(map).length} files from ${label}.`);
 			} else {
 				this.logger.info(`Testing view: ${label} wrote no coverage data.`);
 			}
@@ -351,8 +353,8 @@ export class TestExplorer implements vscode.Disposable {
 		files.forEach((file) => run.addCoverage(file));
 		if (files.length === 0) {
 			run.appendOutput(
-				'\r\nNo coverage data was collected. Run with Coverage needs an ExTester version that supports EXTESTER_COVERAGE_FILE, ' +
-					'and the tests must activate the extension, whose compiled files need source maps to show the TypeScript sources.\r\n',
+				'\r\nNo coverage of the workspace was collected. The tests must activate the extension (check its activationEvents), ' +
+					'and Run with Coverage needs an ExTester version that supports EXTESTER_COVERAGE_FILE.\r\n',
 			);
 		}
 		this.logger.info(`Testing view: coverage of ${files.length} files.`);
