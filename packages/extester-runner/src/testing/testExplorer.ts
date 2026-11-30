@@ -35,6 +35,8 @@ import { parseTestFile } from '../utils/parser';
 import { hookRequireOption, nodeOptionsWithHook } from './hookOption';
 import { ResultReader } from './resultReader';
 import { Leaf, RunReporter } from './runReporter';
+import { IstanbulCoverageMap, mergeCoverageMaps, readCoverageMap } from './coverageMap';
+import { ExTesterFileCoverage, detailedCoverage, toFileCoverages } from './fileCoverage';
 
 /** What a test item stands for. */
 type ItemData = { kind: 'folder'; path: string } | { kind: 'file'; path: string } | { kind: 'block'; target: TestRunTarget };
@@ -45,6 +47,9 @@ interface Job {
 	items: vscode.TestItem[];
 	createTask: () => TestRunner;
 }
+
+/** How the tests of a run are started. */
+type RunMode = 'run' | 'debug' | 'coverage';
 
 /**
  * Joins titles in test item ids. VS Code uses the NUL character to separate the ids of nested test
@@ -93,8 +98,15 @@ export class TestExplorer implements vscode.Disposable {
 			clearProjectConfigurationCache();
 			return this.provider.refresh();
 		};
-		this.controller.createRunProfile('Run', vscode.TestRunProfileKind.Run, (request, token) => this.runHandler(request, token, false), true);
-		this.controller.createRunProfile('Debug', vscode.TestRunProfileKind.Debug, (request, token) => this.runHandler(request, token, true), true);
+		this.controller.createRunProfile('Run', vscode.TestRunProfileKind.Run, (request, token) => this.runHandler(request, token, 'run'), true);
+		this.controller.createRunProfile('Debug', vscode.TestRunProfileKind.Debug, (request, token) => this.runHandler(request, token, 'debug'), true);
+		const coverageProfile = this.controller.createRunProfile(
+			'Run with Coverage',
+			vscode.TestRunProfileKind.Coverage,
+			(request, token) => this.runHandler(request, token, 'coverage'),
+			true,
+		);
+		coverageProfile.loadDetailedCoverage = async (_run, coverage) => (coverage instanceof ExTesterFileCoverage ? detailedCoverage(coverage.istanbul) : []);
 		this.disposables.push(
 			this.controller,
 			provider.onDidChange(() => this.scheduleRefresh()),
@@ -193,7 +205,7 @@ export class TestExplorer implements vscode.Disposable {
 	/**
 	 * Runs the requested tests: one test task per requested item, or one per workspace folder for all tests.
 	 */
-	private async runHandler(request: vscode.TestRunRequest, token: vscode.CancellationToken, debug: boolean): Promise<void> {
+	private async runHandler(request: vscode.TestRunRequest, token: vscode.CancellationToken, mode: RunMode): Promise<void> {
 		if (request.exclude?.length) {
 			this.logger.info('Testing view: excluded tests are not supported yet and run with the others.');
 		}
@@ -203,8 +215,13 @@ export class TestExplorer implements vscode.Disposable {
 				const run = this.controller.createTestRun(request);
 				// Show the run's output in Test Results instead of the task terminal.
 				void vscode.commands.executeCommand('testing.showMostRecentOutput').then(undefined, () => undefined);
+				// Coverage of all test tasks of the run, added to the run once they all ended.
+				const coverage: IstanbulCoverageMap | undefined = mode === 'coverage' ? {} : undefined;
 				try {
-					await this.createJobs(request).reduce((previous, job) => previous.then(() => this.runJob(run, job, debug)), Promise.resolve());
+					await this.createJobs(request).reduce((previous, job) => previous.then(() => this.runJob(run, job, mode, coverage)), Promise.resolve());
+					if (coverage) {
+						this.reportCoverage(run, coverage);
+					}
 				} finally {
 					run.end();
 				}
@@ -248,7 +265,7 @@ export class TestExplorer implements vscode.Disposable {
 	/**
 	 * Runs one test task and reports the result of each of its tests.
 	 */
-	private async runJob(run: vscode.TestRun, job: Job, debug: boolean): Promise<void> {
+	private async runJob(run: vscode.TestRun, job: Job, mode: RunMode, coverage?: IstanbulCoverageMap): Promise<void> {
 		const leaves = job.items.flatMap((item) => this.collectLeaves(item));
 		leaves.forEach((leaf) => run.enqueued(leaf.item));
 		if (this.runManager.wasStopped) {
@@ -270,8 +287,13 @@ export class TestExplorer implements vscode.Disposable {
 		const hookOption = hookRequireOption(this.hookPath);
 		const nodeOptions = nodeOptionsWithHook(hookOption, task.getEnvironment('NODE_OPTIONS'), process.env.NODE_OPTIONS);
 		task.addEnvironment({ EXTESTER_RUNNER_RESULTS: resultsFile, EXTESTER_RUNNER_HOOK_OPTION: hookOption, NODE_OPTIONS: nodeOptions });
-		if (debug) {
+		if (mode === 'debug') {
 			task.useDebugger();
+		}
+		// ExTester collects coverage of the extension host and writes the source-mapped result to this file.
+		const coverageFile = coverage ? path.join(tmpdir(), `extester-runner-coverage-${randomUUID()}.json`) : undefined;
+		if (coverageFile) {
+			task.addEnvironment({ EXTESTER_COVERAGE: 'true', EXTESTER_COVERAGE_FILE: coverageFile });
 		}
 		const reporter = new RunReporter(run, leaves, this.getScreenshotsRoot(), Date.now(), this.logger);
 		const reader = new ResultReader(resultsFile, (event) => reporter.report(event));
@@ -292,10 +314,48 @@ export class TestExplorer implements vscode.Disposable {
 				// The command failed, for example in a root hook, but no test item shows a failure: do not show the run as passed.
 				reporter.reportRunFailure(job.items, result.exitCode);
 			}
+			if (coverage && coverageFile) {
+				await this.collectCoverage(coverageFile, coverage, job.label);
+			}
 		} finally {
 			await reader.close();
 			await rm(resultsFile, { force: true });
+			if (coverageFile) {
+				await rm(coverageFile, { force: true });
+			}
 		}
+	}
+
+	/**
+	 * Adds the coverage a test task wrote to the coverage of the run.
+	 */
+	private async collectCoverage(file: string, coverage: IstanbulCoverageMap, label: string): Promise<void> {
+		try {
+			const map = await readCoverageMap(file);
+			if (map) {
+				mergeCoverageMaps(coverage, map);
+				this.logger.debug(`Testing view: coverage of ${Object.keys(map).length} files from ${label}.`);
+			} else {
+				this.logger.info(`Testing view: ${label} wrote no coverage data.`);
+			}
+		} catch (error) {
+			this.logger.error(`Testing view: cannot read the coverage of ${label}: ${error instanceof Error ? error.message : String(error)}`);
+		}
+	}
+
+	/**
+	 * Shows the coverage of the run in the Test Coverage view and the editors.
+	 */
+	private reportCoverage(run: vscode.TestRun, coverage: IstanbulCoverageMap): void {
+		const files = toFileCoverages(coverage);
+		files.forEach((file) => run.addCoverage(file));
+		if (files.length === 0) {
+			run.appendOutput(
+				'\r\nNo coverage data was collected. Run with Coverage needs an ExTester version that supports EXTESTER_COVERAGE_FILE, ' +
+					'and the tests must activate the extension, whose compiled files need source maps to show the TypeScript sources.\r\n',
+			);
+		}
+		this.logger.info(`Testing view: coverage of ${files.length} files.`);
 	}
 
 	/**
