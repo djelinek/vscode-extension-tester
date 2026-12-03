@@ -21,7 +21,7 @@ import * as os from 'os';
 import Mocha from 'mocha';
 import * as path from 'path';
 import { VSBrowser } from '../browser';
-import { exitCode, GlobalFixture, installGlobalFixtures, screenshotsReport, VSRunner } from '../suite/runner';
+import { exitCode, expandTestFiles, GlobalFixture, installGlobalFixtures, screenshotsReport, VSRunner } from '../suite/runner';
 import { ReleaseQuality } from '../util/codeUtil';
 
 /**
@@ -106,6 +106,46 @@ describe('VSRunner mocha config loading (YAML)', () => {
 	it('still rejects malformed YAML when the config was passed explicitly', () => {
 		const file = mocharc('timeout: [unclosed\n');
 		assert.throws(() => loadMochaConfig(file), /Failed to parse mocha configuration/);
+	});
+});
+
+describe('expandTestFiles', () => {
+	let dir: string;
+
+	beforeEach(() => {
+		dir = fs.mkdtempSync(path.join(os.tmpdir(), 'extester-test-files-'));
+		for (const file of ['b/z.test.js', 'b/a.test.js', 'top.test.js', 'a/c.test.js', 'xb/a.test.js', 'C/a.test.js']) {
+			fs.mkdirSync(path.join(dir, path.dirname(file)), { recursive: true });
+			fs.writeFileSync(path.join(dir, file), '');
+		}
+	});
+
+	afterEach(() => {
+		fs.rmSync(dir, { recursive: true, force: true });
+	});
+
+	const relative = (files: Set<string>) => [...files].map((file) => path.relative(dir, file).split(path.sep).join('/'));
+	const pattern = (glob: string) => `${dir.split(path.sep).join('/')}/${glob}`;
+
+	it('sorts the files matched by a pattern by path, whatever order glob returns them in', () => {
+		assert.deepStrictEqual(relative(expandTestFiles([pattern('**/*.test.js')])), [
+			'C/a.test.js',
+			'a/c.test.js',
+			'b/a.test.js',
+			'b/z.test.js',
+			'top.test.js',
+			'xb/a.test.js',
+		]);
+	});
+
+	it('keeps the order of the patterns and lists a file matched twice only once', () => {
+		assert.deepStrictEqual(relative(expandTestFiles([`'${pattern('xb/*.test.js')}'`, pattern('b/z.test.js'), pattern('*/*.test.js')])), [
+			'xb/a.test.js',
+			'b/z.test.js',
+			'C/a.test.js',
+			'a/c.test.js',
+			'b/a.test.js',
+		]);
 	});
 });
 
