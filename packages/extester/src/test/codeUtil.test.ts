@@ -167,6 +167,85 @@ describe('CodeUtil.runTests EXTENSION_DEV_PATH wiring', () => {
 	});
 });
 
+describe('CodeUtil EXTENSIONS_FOLDER default (#2181)', () => {
+	// stub via the underlying CJS module object, see removeDirWithRetry
+	const cpModule = require('child_process') as { execSync: (command: string, options?: object) => Buffer };
+	const originalExecSync = cpModule.execSync;
+	const originalRunTests = VSRunner.prototype.runTests;
+	const originalLog = console.log;
+	const hadFolder = 'EXTENSIONS_FOLDER' in process.env;
+	const originalFolder = process.env.EXTENSIONS_FOLDER;
+	let commands: string[];
+	let seenDuringRun: string | undefined;
+	let dir: string;
+
+	beforeEach(async () => {
+		dir = await fs.mkdtemp(path.join(os.tmpdir(), 'extest-extdir-'));
+		commands = [];
+		seenDuringRun = undefined;
+		cpModule.execSync = (command: string) => {
+			commands.push(command);
+			return Buffer.from('');
+		};
+		VSRunner.prototype.runTests = async () => {
+			seenDuringRun = process.env.EXTENSIONS_FOLDER;
+			return 0;
+		};
+		console.log = () => {};
+	});
+
+	afterEach(async () => {
+		cpModule.execSync = originalExecSync;
+		VSRunner.prototype.runTests = originalRunTests;
+		console.log = originalLog;
+		if (hadFolder) {
+			process.env.EXTENSIONS_FOLDER = originalFolder;
+		} else {
+			delete process.env.EXTENSIONS_FOLDER;
+		}
+		await fs.remove(dir);
+	});
+
+	function codeUtil(extensionsDir?: string): CodeUtil {
+		const util = new CodeUtil(dir, ReleaseQuality.Stable, extensionsDir);
+		// offline runs read the installed version; there is no VS Code in the temp storage
+		(util as unknown as { getExistingCodeVersion: () => string }).getExistingCodeVersion = () => '1.0.0';
+		return util;
+	}
+
+	it('installs extensions into the EXTENSIONS_FOLDER directory when -e is not given', () => {
+		process.env.EXTENSIONS_FOLDER = 'env-extensions';
+		codeUtil().installExtension(undefined, 'publisher.some-extension');
+		assert.strictEqual(commands.length, 1);
+		assert.ok(commands[0].includes(`--extensions-dir="${path.resolve('env-extensions')}"`), commands[0]);
+	});
+
+	it('keeps EXTENSIONS_FOLDER set, as an absolute path, for VS Code during the run', async () => {
+		process.env.EXTENSIONS_FOLDER = 'env-extensions';
+		await codeUtil().runTests([], { offline: true, resources: [] });
+		assert.strictEqual(seenDuringRun, path.resolve('env-extensions'));
+		assert.strictEqual(process.env.EXTENSIONS_FOLDER, 'env-extensions');
+	});
+
+	it('prefers the extensions directory passed by -e over EXTENSIONS_FOLDER', async () => {
+		process.env.EXTENSIONS_FOLDER = 'env-extensions';
+		const util = codeUtil('cli-extensions');
+		util.installExtension(undefined, 'publisher.some-extension');
+		await util.runTests([], { offline: true, resources: [] });
+		assert.ok(commands[0].includes(`--extensions-dir="${path.resolve('cli-extensions')}"`), commands[0]);
+		assert.strictEqual(seenDuringRun, path.resolve('cli-extensions'));
+	});
+
+	it('uses the default extensions directory when neither -e nor EXTENSIONS_FOLDER is set', async () => {
+		delete process.env.EXTENSIONS_FOLDER;
+		const util = codeUtil();
+		util.installExtension(undefined, 'publisher.some-extension');
+		await util.runTests([], { offline: true, resources: [] });
+		assert.ok(!commands[0].includes('--extensions-dir'), commands[0]);
+		assert.strictEqual(seenDuringRun, undefined);
+	});
+});
+
 describe('CodeUtil.packageExtension', () => {
 	let originalCreateVSIX: typeof vsce.createVSIX;
 	let capturedOptions: IPackageOptions | undefined;
@@ -463,6 +542,40 @@ describe('CodeUtil.uninstallExtension', () => {
 	});
 });
 
+describe('CodeUtil.open', () => {
+	// stub via the underlying CJS module object, see removeDirWithRetry
+	const cpModule = require('child_process') as { execSync: (command: string, options?: object) => Buffer };
+	const originalExecSync = cpModule.execSync;
+	let commands: string[];
+	let dir: string;
+
+	beforeEach(async () => {
+		dir = await fs.mkdtemp(path.join(os.tmpdir(), 'extest-open-'));
+		commands = [];
+		cpModule.execSync = (command: string) => {
+			commands.push(command);
+			return Buffer.from('');
+		};
+	});
+
+	afterEach(async () => {
+		cpModule.execSync = originalExecSync;
+		await fs.remove(dir);
+	});
+
+	it('reuses the running window and the test instance user data dir', () => {
+		new CodeUtil(dir, ReleaseQuality.Stable).open('/some/folder', '/some/file.ts');
+		assert.strictEqual(commands.length, 1);
+		assert.ok(commands[0].includes(' -r "/some/folder" "/some/file.ts" '), commands[0]);
+		assert.ok(commands[0].includes(`--user-data-dir="${path.join(dir, 'settings')}"`), commands[0]);
+	});
+
+	it('passes --no-sandbox so the forwarding Electron process starts where the Chromium sandbox is unavailable (#2050)', () => {
+		new CodeUtil(dir, ReleaseQuality.Stable).open('/some/folder');
+		assert.ok(commands[0].includes(' --no-sandbox '), commands[0]);
+	});
+});
+
 describe('overriddenDefaultKeys', () => {
 	const defaults = { 'update.mode': 'none', 'window.titleBarStyle': 'custom', 'workbench.reduceMotion': 'on' };
 
@@ -670,6 +783,120 @@ describe('CodeUtil.parseChromiumVersionFromManifest', () => {
 		assert.strictEqual(CodeUtil.parseChromiumVersionFromManifest({}), undefined);
 		assert.strictEqual(CodeUtil.parseChromiumVersionFromManifest({ registrations: [] }), undefined);
 		assert.strictEqual(CodeUtil.parseChromiumVersionFromManifest(undefined), undefined);
+	});
+});
+
+describe('CodeUtil.getLinuxDownloadArch (#2180)', () => {
+	it("uses VS Code's armhf name for 32-bit ARM", () => {
+		assert.strictEqual(CodeUtil.getLinuxDownloadArch('arm'), 'armhf');
+	});
+
+	it('keeps Node architecture names VS Code also uses', () => {
+		assert.strictEqual(CodeUtil.getLinuxDownloadArch('x64'), 'x64');
+		assert.strictEqual(CodeUtil.getLinuxDownloadArch('arm64'), 'arm64');
+	});
+});
+
+describe('CodeUtil.parseComponentVersionFromManifest', () => {
+	it('finds a registration by name', () => {
+		const manifest = {
+			registrations: [
+				{ component: { git: { name: 'chromium' } }, version: '150.0.7871.250' },
+				{ component: { git: { name: 'electron' } }, version: '43.8.13' },
+			],
+		};
+		assert.strictEqual(CodeUtil.parseComponentVersionFromManifest(manifest, 'electron'), '43.8.13');
+	});
+
+	it('returns undefined when the component is not registered', () => {
+		const manifest = { registrations: [{ component: { git: { name: 'chromium' } }, version: '150.0.7871.250' }] };
+		assert.strictEqual(CodeUtil.parseComponentVersionFromManifest(manifest, 'electron'), undefined);
+		assert.strictEqual(CodeUtil.parseComponentVersionFromManifest(undefined, 'electron'), undefined);
+	});
+});
+
+describe('CodeUtil Electron version discovery (#2180)', function () {
+	this.timeout(15000);
+
+	type Discovery = {
+		getElectronVersion(codeVersion?: string): Promise<string>;
+		getRuntimeVersionFromBinary(component: string): string | undefined;
+		getExistingCodeVersion(): string;
+		getExecutablePath(): string;
+	};
+	const originalGetJSON = Download.getJSON;
+	const originalGetFile = Download.getFile;
+	let storage: string;
+	let manifestUrls: string[];
+
+	beforeEach(async () => {
+		storage = await fs.mkdtemp(path.join(os.tmpdir(), 'extest-code-test-'));
+		manifestUrls = [];
+	});
+
+	afterEach(async () => {
+		Download.getJSON = originalGetJSON;
+		Download.getFile = originalGetFile;
+		await fs.remove(storage);
+	});
+
+	function makeUtil(): Discovery {
+		Download.getJSON = (async () => ['1.106.3']) as typeof Download.getJSON;
+		const util = new CodeUtil(storage, ReleaseQuality.Stable) as unknown as Discovery;
+		util.getExistingCodeVersion = () => {
+			throw new Error('no local install');
+		};
+		return util;
+	}
+
+	it('reads the electron registration from the release branch manifest', async () => {
+		const util = makeUtil();
+		Download.getFile = async (uri: string, destination: string) => {
+			manifestUrls.push(uri);
+			await fs.outputJSON(destination, {
+				registrations: [
+					{ component: { git: { name: 'chromium' } }, version: '138.0.7204.251' },
+					{ component: { git: { name: 'electron' } }, version: '37.7.0' },
+				],
+			});
+		};
+
+		assert.strictEqual(await util.getElectronVersion('1.106.3'), '37.7.0');
+		assert.deepStrictEqual(manifestUrls, ['https://raw.githubusercontent.com/Microsoft/vscode/release/1.106/cgmanifest.json']);
+	});
+
+	it('prefers the Electron version read from a matching local binary', async () => {
+		const util = makeUtil();
+		util.getExistingCodeVersion = () => '1.106.3';
+		util.getRuntimeVersionFromBinary = (component: string) => (component === 'electron' ? '37.7.0' : undefined);
+		Download.getFile = async () => {
+			throw new Error('the manifest must not be downloaded when the local binary answers');
+		};
+
+		assert.strictEqual(await util.getElectronVersion('1.106.3'), '37.7.0');
+	});
+
+	it('fails with a clear error when no Electron version can be found', async () => {
+		const util = makeUtil();
+		Download.getFile = async () => {
+			throw new Error('network unreachable');
+		};
+
+		await assert.rejects(util.getElectronVersion('1.106.3'), /Electron version of VS Code 1\.106\.3/);
+	});
+
+	it('accepts a three-part Electron version from the binary', function () {
+		if (process.platform === 'win32') {
+			this.skip();
+		}
+		const util = makeUtil();
+		const fakeBinary = path.join(storage, 'fake-code');
+		fs.outputFileSync(fakeBinary, '#!/bin/sh\necho 37.7.0\n');
+		fs.chmodSync(fakeBinary, 0o755);
+		util.getExecutablePath = () => fakeBinary;
+
+		assert.strictEqual(util.getRuntimeVersionFromBinary('electron'), '37.7.0');
+		assert.strictEqual(util.getRuntimeVersionFromBinary('chrome'), undefined);
 	});
 });
 

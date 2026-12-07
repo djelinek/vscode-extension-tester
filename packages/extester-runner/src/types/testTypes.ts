@@ -16,7 +16,8 @@
  */
 
 /**
- * Represents a test block, typically corresponding to a `describe` block in a test file.
+ * Represents a test block: a Mocha suite, such as a BDD `describe` block or a TDD `suite`.
+ * The field names follow the BDD interface.
  *
  * A `TestBlock` can contain nested child test blocks and individual test cases (`ItBlock`s).
  */
@@ -31,7 +32,7 @@ export interface TestBlock {
 }
 
 /**
- * Represents an individual test case, typically corresponding to an `it` block in a test file.
+ * Represents an individual test case: a Mocha test, such as a BDD `it` block or a TDD `test`.
  */
 export interface ItBlock {
 	name: string; // name of the test case
@@ -40,4 +41,16 @@ export interface ItBlock {
 	modifier?: string | null; // optional: "skip" or "only"
 	parentModifier?: string | null; // optional modifier inherited from a parent block
 	describeModifier?: string | null; // optional modifier inherited from the enclosing `describe`
+}
+
+/**
+ * A `describe` block or an `it` test that can be run on its own.
+ */
+export interface TestRunTarget {
+	file: string; // absolute path of the test file
+	titles: string[]; // titles from the outermost `describe` block to this block
+	isTest: boolean; // whether this is an `it` test rather than a `describe` block
+	line: number; // line of occurrence
+	modifier?: string; // own modifier: "only" or "skip"
+	inheritedModifier?: string; // modifier of an enclosing `describe` block
 }

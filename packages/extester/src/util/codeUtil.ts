@@ -20,6 +20,7 @@ import * as fs from 'fs-extra';
 import * as path from 'path';
 import { parse as parseJsonc, printParseErrorCode, type ParseError } from 'jsonc-parser';
 import { satisfies } from 'compare-versions';
+import { HIDDEN_WINDOW_ENV } from './hiddenWindow';
 import * as vsce from '@vscode/vsce';
 import type { IPackageOptions } from '@vscode/vsce';
 import { VSRunner } from '../suite/runner';
@@ -27,6 +28,17 @@ import { Unpack } from './unpack';
 import { logging } from 'selenium-webdriver';
 import { Download } from './download';
 import { DEFAULT_STORAGE_FOLDER } from '../extester';
+import {
+	CODE_PATH_ENV,
+	CODE_EDITOR_ENV,
+	CODE_BASE_VERSION_ENV,
+	describeInstalledEditor,
+	installedEditorOptionsFromEnv,
+	resolveInstalledEditor,
+	wantsInstalledEditor,
+	type InstalledEditor,
+	type InstalledEditorOptions,
+} from './installedEditor';
 
 export enum ReleaseQuality {
 	Stable = 'stable',
@@ -65,6 +77,8 @@ export interface RunOptions {
 	keybindings?: string;
 	/** path to a folder of snippet files seeded into the test instance's User/snippets */
 	snippets?: string;
+	/** experimental: launch VS Code (1.147+) with a window that is never shown or focused */
+	hiddenWindow?: boolean;
 }
 
 /** User files seeded into the test instance's user data dir at startup */
@@ -185,6 +199,11 @@ export function getDefaultSettings(codeVersion: string): Record<string, string |
 		'window.titleBarStyle': 'custom',
 		'window.commandCenter': false,
 		'window.dialogStyle': 'custom',
+		// VS Code draws its own minimize/maximize/restore buttons in the title bar on Windows
+		// and Linux (ignored on macOS). With the default native controls they are not part of
+		// the page, so tests could not unmaximize the window: VSBrowser.setSize/restore and the
+		// WindowControls page object need these buttons.
+		'window.controlsStyle': 'custom',
 		'window.restoreFullscreen': true,
 		'window.newWindowDimensions': 'maximized',
 		'security.workspace.trust.enabled': false,
@@ -393,6 +412,9 @@ export function resolveMacExecutable(codeFolder: string, type: ReleaseQuality): 
 	return undefined;
 }
 
+/** One component entry in VS Code's cgmanifest.json */
+type ManifestRegistration = { version?: string; component?: { git?: { name?: string } } };
+
 export class CodeUtil {
 	private readonly codeFolder: string;
 	private readonly downloadPlatform: string;
@@ -408,29 +430,59 @@ export class CodeUtil {
 	private readonly coverage: boolean | undefined;
 	private readonly env: NodeJS.ProcessEnv = { ...process.env };
 	private cachedCodeVersion: string | undefined;
+	private readonly installedEditor: InstalledEditor | undefined;
+	private warnedVersionIgnored = false;
 
 	/**
 	 * Create an instance of code handler
 	 * @param folder Path to folder where all the artifacts will be stored.
-	 * @param extensionsFolder Path to use as extensions directory by VS Code
+	 * @param extensionsFolder Path to use as extensions directory by VS Code.
+	 * Defaults to the `EXTENSIONS_FOLDER` environment variable when not given.
+	 * @param installed An installed editor to test in instead of downloading VS Code.
+	 * Defaults to the `CODE_PATH`, `CODE_EDITOR` and `CODE_BASE_VERSION` environment variables.
 	 */
-	constructor(folder: string = DEFAULT_STORAGE_FOLDER, type: ReleaseQuality = ReleaseQuality.Stable, extensionsFolder?: string, coverage?: boolean) {
+	constructor(
+		folder: string = DEFAULT_STORAGE_FOLDER,
+		type: ReleaseQuality = ReleaseQuality.Stable,
+		extensionsFolder?: string,
+		coverage?: boolean,
+		installed?: InstalledEditorOptions,
+	) {
 		this.availableVersions = [];
 		this.downloadPlatform = this.getPlatform();
 		this.downloadFolder = path.resolve(folder);
-		this.extensionsFolder = extensionsFolder ? path.resolve(extensionsFolder) : undefined;
+		const installedOptions = installedEditorOptionsFromEnv(installed);
+		const useInstalled = wantsInstalledEditor(installedOptions);
+		// An installed editor is often the one the user works in: keep the extensions
+		// a test run installs out of its own extensions folder.
+		const extensionsDir = extensionsFolder ?? process.env.EXTENSIONS_FOLDER ?? (useInstalled ? path.join(this.downloadFolder, 'extensions') : undefined);
+		this.extensionsFolder = extensionsDir ? path.resolve(extensionsDir) : undefined;
 		this.coverage = coverage;
-		this.releaseType = type;
 
-		if (type === ReleaseQuality.Stable) {
+		if (useInstalled) {
+			const editor = resolveInstalledEditor(installedOptions);
+			this.installedEditor = editor;
+			this.releaseType = editor.quality === 'insider' ? ReleaseQuality.Insider : ReleaseQuality.Stable;
+			this.codeFolder = editor.root;
+			this.executablePath = editor.executablePath;
+			this.macExecutableResolved = true;
+			this.cliPath = editor.cliPath;
+			this.cliPathResolved = true;
+			this.availableVersions = [editor.baseVersion];
+			this.cachedCodeVersion = editor.baseVersion;
+		} else if (type === ReleaseQuality.Stable) {
+			this.releaseType = type;
 			this.codeFolder = path.join(this.downloadFolder, process.platform === 'darwin' ? 'Visual Studio Code.app' : `VSCode-${this.downloadPlatform}`);
 		} else {
+			this.releaseType = type;
 			this.codeFolder = path.join(
 				this.downloadFolder,
 				process.platform === 'darwin' ? 'Visual Studio Code - Insiders.app' : `VSCode-${this.downloadPlatform}-insider`,
 			);
 		}
-		this.findExecutables();
+		if (!this.installedEditor) {
+			this.findExecutables();
+		}
 		// remove unsafe env variables from current process to avoid spam messages like:
 		// Node.js environment variables are disabled because this process is invoked by other apps.
 		// See https://github.com/microsoft/vscode/issues/204005
@@ -450,14 +502,62 @@ export class CodeUtil {
 	}
 
 	/**
+	 * Resolve `latest` to the newest version of this release stream. Any other
+	 * version is checked against the stream, as {@link downloadVSCode} checks it.
+	 * @throws when the version is not available in this release stream
+	 */
+	async resolveVersion(version: string): Promise<string> {
+		await this.checkCodeVersion(version);
+		return this.toLiteralVersion(version);
+	}
+
+	/**
+	 * The VS Code version a requested version stands for: `latest` is the newest
+	 * available one, and an installed editor always stands for the VS Code version
+	 * it is built on.
+	 */
+	private toLiteralVersion(version: string | undefined): string {
+		if (this.installedEditor) {
+			return this.installedEditor.baseVersion;
+		}
+		return version === undefined || version === 'latest' ? this.availableVersions[0] : version;
+	}
+
+	/**
+	 * The installed editor tests run in, when `--code_path` or `--editor` is set
+	 */
+	getInstalledEditor(): InstalledEditor | undefined {
+		return this.installedEditor;
+	}
+
+	/**
+	 * Get the folder that holds all test resources
+	 */
+	getStorageFolder(): string {
+		return this.downloadFolder;
+	}
+
+	/**
+	 * Get the release stream this instance downloads from
+	 */
+	getReleaseType(): ReleaseQuality {
+		return this.releaseType;
+	}
+
+	/**
 	 * Download and unpack VS Code for testing purposes
 	 *
 	 * @param version VS Code version to get, default latest
 	 * @param noCache whether to skip using cached version
 	 */
 	async downloadVSCode(version: string = 'latest', noCache: boolean = false): Promise<void> {
+		if (this.installedEditor) {
+			await this.checkCodeVersion(version);
+			console.log(`Using installed ${describeInstalledEditor(this.installedEditor)}, skipping download`);
+			return;
+		}
 		await this.checkCodeVersion(version);
-		const literalVersion = version === 'latest' ? this.availableVersions[0] : version;
+		const literalVersion = this.toLiteralVersion(version);
 		if (this.releaseType === ReleaseQuality.Stable && literalVersion !== this.availableVersions[0]) {
 			console.log(
 				'\x1b[33m%s\x1b[0m',
@@ -656,7 +756,16 @@ export class CodeUtil {
 	 */
 	open(...paths: string[]): void {
 		const segments = paths.map((f) => `"${f}"`).join(' ');
-		const command = `${this.getCliInitCommand()} -r ${segments} --user-data-dir="${path.join(this.downloadFolder, 'settings')}"`;
+		const userDataDir = path.join(this.downloadFolder, 'settings');
+		// Unlike --install-extension, an open request is not handled by cli.js itself: it
+		// spawns a second, detached Electron process (without ELECTRON_RUN_AS_NODE) that
+		// forwards the paths to the running instance over IPC. That process initializes the
+		// Chromium sandbox before any VS Code code runs, so on Linux hosts where the sandbox
+		// is unavailable (chrome-sandbox not setuid root, or unprivileged user namespaces
+		// blocked by AppArmor on Ubuntu 24.04+) it aborts immediately. Because it is detached
+		// with its output ignored, the CLI still exits 0 and nothing gets opened. The test
+		// instance itself is launched with --no-sandbox, so the forwarding process needs it too.
+		const command = `${this.getCliInitCommand()} -r ${segments} --no-sandbox --user-data-dir="${userDataDir}"`;
 		childProcess.execSync(command, { timeout: 30000 });
 	}
 
@@ -719,8 +828,7 @@ export class CodeUtil {
 		} else {
 			this.availableVersions = [this.getExistingCodeVersion()];
 		}
-		const literalVersion =
-			runOptions.vscodeVersion === undefined || runOptions.vscodeVersion === 'latest' ? this.availableVersions[0] : runOptions.vscodeVersion;
+		const literalVersion = this.toLiteralVersion(runOptions.vscodeVersion);
 
 		// Save the original environment so we can restore it after the test run
 		const savedEnv = { ...process.env };
@@ -733,14 +841,23 @@ export class CodeUtil {
 		} else {
 			delete process.env.EXTENSIONS_FOLDER;
 		}
+		if (this.installedEditor) {
+			// VSBrowser creates its own CodeUtil (e.g. to open resources), which must find the same editor
+			process.env[CODE_PATH_ENV] = this.installedEditor.root;
+			process.env[CODE_EDITOR_ENV] = this.installedEditor.profile.id === 'generic' ? '' : this.installedEditor.profile.id;
+			process.env[CODE_BASE_VERSION_ENV] = this.installedEditor.baseVersion;
+		}
 		applyExtensionDevPath(this.coverage, process.cwd());
+		if (runOptions.hiddenWindow) {
+			process.env[HIDDEN_WINDOW_ENV] = 'true';
+		}
 		const runner = new VSRunner(
 			this.getExecutablePath(),
 			literalVersion,
 			this.releaseType,
 			runOptions.config,
 			runOptions.customPageObjects,
-			this.parseSettings(runOptions.settings ?? DEFAULT_RUN_OPTIONS.settings),
+			{ ...this.installedEditor?.profile.settings, ...this.parseSettings(runOptions.settings ?? DEFAULT_RUN_OPTIONS.settings) },
 			runOptions.cleanup,
 			runOptions.locale,
 			{ keybindings: runOptions.keybindings, snippets: runOptions.snippets },
@@ -767,44 +884,20 @@ export class CodeUtil {
 	 */
 	async getChromiumVersion(codeVersion: string = 'latest'): Promise<string> {
 		await this.checkCodeVersion(codeVersion);
-		const literalVersion = codeVersion === 'latest' ? this.availableVersions[0] : codeVersion;
+		const literalVersion = this.toLiteralVersion(codeVersion);
 
 		// Prefer asking the installed binary itself: in ELECTRON_RUN_AS_NODE mode
 		// process.versions.chrome carries the exact bundled Chromium version, which
 		// avoids the network round-trip and cgmanifest's structure assumptions.
-		// Only trusted when the installed version is the one being asked about.
-		try {
-			if (this.getExistingCodeVersion() === literalVersion) {
-				const localChromium = this.getChromiumVersionFromBinary();
-				if (localChromium) {
-					return localChromium;
-				}
-			}
-		} catch {
-			// no usable local installation — fall through to the manifest lookup
+		const localChromium = this.getVersionFromMatchingInstall(literalVersion, () => this.getChromiumVersionFromBinary());
+		if (localChromium) {
+			return localChromium;
 		}
-
-		let revision = literalVersion;
-		if (literalVersion.endsWith('-insider')) {
-			if (codeVersion === 'latest') {
-				revision = 'main';
-			} else {
-				revision = literalVersion.substring(0, literalVersion.indexOf('-insider'));
-				revision = `release/${revision.substring(0, revision.lastIndexOf('.'))}`;
-			}
-		} else {
-			revision = `release/${revision.substring(0, revision.lastIndexOf('.'))}`;
-		}
-
-		const fileName = 'manifest.json';
-		const url = `https://raw.githubusercontent.com/Microsoft/vscode/${revision}/cgmanifest.json`;
 
 		try {
 			// the download must stay inside the try block so that a network failure
 			// can still fall back to the offline lookup below
-			await Download.getFile(url, path.join(this.downloadFolder, fileName));
-			const manifestPath = path.join(this.downloadFolder, fileName);
-			const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
+			const manifest = await this.downloadCgManifest(codeVersion, literalVersion);
 			const version = CodeUtil.parseChromiumVersionFromManifest(manifest);
 			if (!version) {
 				throw new Error('No Chromium registration found in cgmanifest.json');
@@ -823,18 +916,91 @@ export class CodeUtil {
 	}
 
 	/**
+	 * Finds the version of Electron used for given VS Code version. Needed where
+	 * ChromeDriver has to come from Electron's releases (Linux on ARM).
+	 *
+	 * @param codeVersion version of VS Code, default latest
+	 */
+	async getElectronVersion(codeVersion: string = 'latest'): Promise<string> {
+		await this.checkCodeVersion(codeVersion);
+		const literalVersion = this.toLiteralVersion(codeVersion);
+
+		const localElectron = this.getVersionFromMatchingInstall(literalVersion, () => this.getRuntimeVersionFromBinary('electron'));
+		if (localElectron) {
+			return localElectron;
+		}
+
+		let manifest: unknown;
+		try {
+			manifest = await this.downloadCgManifest(codeVersion, literalVersion);
+		} catch {
+			// reported below with the version that was asked for
+		}
+		const version = CodeUtil.parseComponentVersionFromManifest(manifest, 'electron');
+		if (!version) {
+			throw new Error(`Unable to determine the Electron version of VS Code ${literalVersion}`);
+		}
+		return version;
+	}
+
+	/**
+	 * Run a version lookup against the installed VS Code binary, but only when
+	 * the installed version is the one being asked about.
+	 */
+	private getVersionFromMatchingInstall(literalVersion: string, lookup: () => string | undefined): string | undefined {
+		try {
+			if (this.getExistingCodeVersion() === literalVersion) {
+				return lookup();
+			}
+		} catch {
+			// no usable local installation
+		}
+		return undefined;
+	}
+
+	/**
+	 * Download VS Code's cgmanifest.json, which registers the bundled Chromium
+	 * and Electron versions, for the release branch of a given version.
+	 */
+	private async downloadCgManifest(codeVersion: string, literalVersion: string): Promise<unknown> {
+		let revision = literalVersion;
+		if (literalVersion.endsWith('-insider')) {
+			if (codeVersion === 'latest') {
+				revision = 'main';
+			} else {
+				revision = literalVersion.substring(0, literalVersion.indexOf('-insider'));
+				revision = `release/${revision.substring(0, revision.lastIndexOf('.'))}`;
+			}
+		} else {
+			revision = `release/${revision.substring(0, revision.lastIndexOf('.'))}`;
+		}
+
+		const manifestPath = path.join(this.downloadFolder, 'manifest.json');
+		await Download.getFile(`https://raw.githubusercontent.com/Microsoft/vscode/${revision}/cgmanifest.json`, manifestPath);
+		return JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
+	}
+
+	/**
 	 * Pull the bundled Chromium version out of VS Code's cgmanifest.json.
 	 * The chromium registration is matched by name — its position in the
 	 * registrations array is not guaranteed — keeping the historical
 	 * first-entry behavior as a fallback.
 	 */
 	static parseChromiumVersionFromManifest(manifest: unknown): string | undefined {
-		const registrations = (manifest as { registrations?: { version?: string; component?: { git?: { name?: string } } }[] } | undefined)?.registrations;
-		if (!Array.isArray(registrations) || registrations.length === 0) {
-			return undefined;
-		}
-		const chromium = registrations.find((reg) => reg?.component?.git?.name === 'chromium') ?? registrations[0];
-		return chromium?.version;
+		return CodeUtil.parseComponentVersionFromManifest(manifest, 'chromium') ?? CodeUtil.getManifestRegistrations(manifest)[0]?.version;
+	}
+
+	/**
+	 * Pull the version of a named component (e.g. electron) out of VS Code's
+	 * cgmanifest.json. Returns undefined when it is not registered.
+	 */
+	static parseComponentVersionFromManifest(manifest: unknown, name: string): string | undefined {
+		return CodeUtil.getManifestRegistrations(manifest).find((reg) => reg?.component?.git?.name === name)?.version;
+	}
+
+	private static getManifestRegistrations(manifest: unknown): ManifestRegistration[] {
+		const registrations = (manifest as { registrations?: ManifestRegistration[] } | undefined)?.registrations;
+		return Array.isArray(registrations) ? registrations : [];
 	}
 
 	/**
@@ -844,7 +1010,15 @@ export class CodeUtil {
 	 * does not report one.
 	 */
 	private getChromiumVersionFromBinary(): string | undefined {
-		const script = 'console.log(process.versions.chrome)';
+		return this.getRuntimeVersionFromBinary('chrome');
+	}
+
+	/**
+	 * Read a runtime version (chrome or electron) from the installed VS Code
+	 * binary's process.versions in ELECTRON_RUN_AS_NODE mode.
+	 */
+	private getRuntimeVersionFromBinary(component: 'chrome' | 'electron'): string | undefined {
+		const script = `console.log(process.versions.${component})`;
 		let out: Buffer;
 		try {
 			const command = `${this.cliEnv} "${this.getExecutablePath()}"`;
@@ -853,7 +1027,9 @@ export class CodeUtil {
 			return undefined;
 		}
 		const version = out.toString().trim().split('\n').pop()?.trim() ?? '';
-		return /^\d+(\.\d+){3}$/.test(version) ? version : undefined;
+		// Chromium versions have four parts, Electron versions three
+		const pattern = component === 'chrome' ? /^\d+(\.\d+){3}$/ : /^\d+(\.\d+){2}$/;
+		return pattern.test(version) ? version : undefined;
 	}
 
 	/**
@@ -901,6 +1077,17 @@ export class CodeUtil {
 	 * Check if given version is available in the given stream
 	 */
 	private async checkCodeVersion(vscodeVersion: string): Promise<void> {
+		if (this.installedEditor) {
+			// the installed editor is what it is: a requested version cannot change it
+			if (vscodeVersion !== 'latest' && vscodeVersion !== this.installedEditor.baseVersion && !this.warnedVersionIgnored) {
+				this.warnedVersionIgnored = true;
+				console.warn(
+					'\x1b[33m%s\x1b[0m',
+					`WARNING: VS Code version ${vscodeVersion} is ignored: tests run in the installed editor, which is built on VS Code ${this.installedEditor.baseVersion}`,
+				);
+			}
+			return;
+		}
 		if (this.availableVersions.length < 1) {
 			this.availableVersions = await this.getVSCodeVersions();
 		}
@@ -931,7 +1118,7 @@ export class CodeUtil {
 		this.cliEnv = 'ELECTRON_RUN_AS_NODE=1';
 
 		if (platform === 'linux') {
-			platform += arch === 'ia32' ? '-ia32' : `-${arch}`;
+			platform += `-${CodeUtil.getLinuxDownloadArch(arch)}`;
 		} else if (platform === 'win32') {
 			switch (arch) {
 				case 'arm64': {
@@ -953,6 +1140,15 @@ export class CodeUtil {
 		}
 
 		return platform;
+	}
+
+	/**
+	 * VS Code's name for a Linux architecture in its download URLs and archive
+	 * folders. Node calls 32-bit ARM 'arm', VS Code publishes it as 'armhf'
+	 * (linux-arm is a 404); every other architecture keeps Node's name.
+	 */
+	static getLinuxDownloadArch(arch: string = process.arch): string {
+		return arch === 'arm' ? 'armhf' : arch;
 	}
 
 	/**

@@ -38,6 +38,7 @@ jobs:
           # path-filtered workflow never reports the required "🚦 Status Check",
           # which would block docs-only pull requests forever.
           #   docs-site/**                -> nothing to test
+          #   action/**, the action's CI  -> nothing here, action.yml tests the GitHub Action
           #   packages/extester-runner/** -> runner jobs only
           #   anything else               -> full matrix (the runner rides on the framework)
           case "$GITHUB_EVENT_NAME" in
@@ -56,7 +57,7 @@ jobs:
           while IFS= read -r file; do
             [[ -z "$file" ]] && continue
             case "$file" in
-              docs-site/*) ;;
+              docs-site/* | action/* | .github/workflows/action.yml | .github/actions/action-test-project/*) ;;
               packages/extester-runner/*) runner=true ;;
               *)
                 core=true
@@ -224,6 +225,24 @@ jobs:
     uses: ./.github/workflows/template-suite.yaml
     with:
       test_group: xsideBar
+
+  group_hiddenWindow:
+    name: 🧪 hidden workbench
+    # Smoke test of the experimental --hidden_window mode (VS Code 1.147+, so the
+    # newest version only). The workbench group switches folders and workspaces,
+    # which restarts the hidden VS Code, and covers quick input and notifications.
+    # Informational while the mode is experimental: it is not part of the status
+    # check, so a change in VS Code's new --hidden-window cannot block merges.
+    needs: changes
+    if: needs.changes.outputs.core == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/template-suite.yaml
+    with:
+      test_group: workbench
+      versions: '["max"]'
+      hidden_window: true
+      collect_coverage: false
 
   coverage:
     name: 📊 Framework Coverage

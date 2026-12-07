@@ -18,7 +18,8 @@
 import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import * as fs from 'fs-extra';
-import { WebDriver, Builder, initPageObjects, logging, By, Browser, EditorView, Workbench } from '@redhat-developer/page-objects';
+import { WebDriver, Builder, initPageObjects, logging, By, Browser, EditorTab, EditorView, TitleBar, Workbench } from '@redhat-developer/page-objects';
+import { error } from 'selenium-webdriver';
 import { Options, ServiceBuilder } from 'selenium-webdriver/chrome';
 import { getLocatorsPath } from '@redhat-developer/locators';
 import {
@@ -38,6 +39,40 @@ import {
 import { DEFAULT_STORAGE_FOLDER } from './extester';
 import { DriverUtil } from './util/driverUtil';
 import { browserLaunchEnvironment, formatLaunchFailure, isSessionNotCreated } from './util/launchDiagnostics';
+import {
+	HIDDEN_WINDOW_MIN_VERSION,
+	adoptSession,
+	OpenedResources,
+	closeBidiConnection,
+	filesToReopen,
+	forwardToCurrentSession,
+	hiddenWindowArgs,
+	isHiddenWindowRequested,
+	supportsHiddenWindow,
+	trackOpened,
+} from './util/hiddenWindow';
+import {
+	WindowSize,
+	WindowState,
+	WorkArea,
+	defaultRestoredSize,
+	fillWorkArea,
+	fillsWorkArea,
+	measureFrameInset,
+	NO_INSET,
+	readWindowSize,
+	readWorkArea,
+	resizeWindow,
+	sizeOf,
+	validateWindowSize,
+	waitForLayout,
+	WORK_AREA_TOLERANCE,
+} from './util/windowSize';
+
+export type { WindowSize } from './util/windowSize';
+
+/** How long the OS gets to maximize the window before maximize() resizes it instead. */
+const MAXIMIZE_WAIT_MS = 3_000;
 
 export class VSBrowser {
 	static readonly baseVersion = '1.37.0';
@@ -55,6 +90,20 @@ export class VSBrowser {
 	private static _instance: VSBrowser;
 	private readonly _startTimestamp: string;
 	private static _signalHandlersRegistered = false;
+	private codePath: string | undefined;
+	private readonly hiddenWindow: boolean;
+	/** set after the first VS Code session ended, so later sessions append to the logs */
+	private appendLogs = false;
+	/** what the window has open, as far as ExTester opened it, so a hidden window reload can open it again */
+	private opened: OpenedResources = { workspace: [], files: [] };
+	/** the size last requested with setSize, so a hidden window restart can restore it */
+	private requestedSize: WindowSize | undefined;
+	/** the window size before maximize(), for restore() */
+	private sizeBeforeMaximize: WindowSize | undefined;
+	/** the invisible frame around a window that is not maximized on Windows, see frameInset() */
+	private inset: WindowSize | undefined;
+	/** the outer size at which measuring the frame failed, so it is not tried again at that size */
+	private insetFailedAt: WindowSize | undefined;
 
 	private formatTimestamp(date: Date): string {
 		const pad = (num: number) => num.toString().padStart(2, '0');
@@ -80,6 +129,9 @@ export class VSBrowser {
 		this.locale = locale;
 		this.seedFiles = seedFiles;
 		this._startTimestamp = this.formatTimestamp(new Date());
+		// Known before start(): test files read `isHiddenWindow` when they load, which is
+		// before the global setup launches VS Code.
+		this.hiddenWindow = isHiddenWindowRequested() && supportsHiddenWindow(this.codeVersion);
 
 		VSBrowser._instance = this;
 	}
@@ -89,6 +141,25 @@ export class VSBrowser {
 	 * @param codePath path to code binary
 	 */
 	async start(codePath: string, resources: string[] = []): Promise<VSBrowser> {
+		this.codePath = codePath;
+		await this.prepareUserDataDir();
+		if (isHiddenWindowRequested() && !this.hiddenWindow) {
+			console.log(
+				'\x1b[33m%s\x1b[0m',
+				`WARNING: --hidden_window needs VS Code ${HIDDEN_WINDOW_MIN_VERSION} or newer, VS Code ${this.codeVersion} will show its window as usual`,
+			);
+		}
+		this.warnShadowedSettings(resources);
+		const browser = await this.launch(codePath, resources);
+		this.opened = trackOpened(this.opened, resources, isFolderOrWorkspace);
+		return browser;
+	}
+
+	/**
+	 * Write a fresh user data dir: the framework's default settings merged with the custom ones,
+	 * seeded keybindings and snippets, and the locale.
+	 */
+	private async prepareUserDataDir(): Promise<void> {
 		const settingsDir = path.join(this.storagePath, 'settings');
 		const userSettings = path.join(settingsDir, 'User');
 		const languagePacksPath = path.join(settingsDir, 'languagepacks.json');
@@ -163,7 +234,15 @@ export class VSBrowser {
 			fs.writeJSONSync(languagePacksPath, languagePacks);
 			console.log(`Restored languagepacks.json to ${languagePacksPath}`);
 		}
+	}
 
+	/**
+	 * Launch VS Code with the prepared user data dir. A hidden window restart calls this
+	 * directly, so the user data dir keeps what the tests changed, as it does when a
+	 * visible window opens another folder.
+	 */
+	private async launch(codePath: string, resources: string[]): Promise<VSBrowser> {
+		const settingsDir = path.join(this.storagePath, 'settings');
 		// Crash dumps are redirected into the storage folder so CI can collect
 		// them as failure artifacts alongside screenshots and driver logs.
 		const crashesDir = path.join(this.storagePath, 'crashes');
@@ -204,11 +283,16 @@ export class VSBrowser {
 			args.push(`--extensionDevelopmentPath=${extensionDevPath}`);
 		}
 
+		if (this.hiddenWindow) {
+			// yellow like the other notices, so it is clear the run uses an experimental mode
+			console.log('\x1b[33m%s\x1b[0m', 'Launching VS Code with a hidden window (--hidden-window, experimental)');
+			args.push(...hiddenWindowArgs(this.storagePath, !!process.env.EXTENSION_DEV_PATH));
+		}
+
 		// Open initial resources with the launch itself instead of a post-launch
 		// second-instance CLI call: when such a call lands while VS Code is still
 		// starting up, VS Code >= 1.123.0 corrupts webview resource streaming for
 		// the whole window (microsoft/vscode#330243, #2454).
-		this.warnShadowedSettings(resources);
 		for (const resource of resources) {
 			args.push(VSBrowser.resourceToLaunchArg(resource));
 		}
@@ -232,10 +316,16 @@ export class VSBrowser {
 		// ChromeDriver log; without it ChromeDriver discards them, and a VS Code
 		// that exits during startup leaves no trace of why (#2049).
 		// The environment is filtered so that e.g. an inherited ELECTRON_RUN_AS_NODE
-		// cannot turn the Electron binary into plain Node.
+		// cannot turn the Electron binary into plain Node, and an inherited
+		// VSCODE_PORTABLE cannot move VS Code off the --user-data-dir above (#2072).
 		const service = new ServiceBuilder(chromeDriverBinaryPath)
 			.loggingTo(chromeDriverLog)
-			.addArguments(...DriverUtil.chromeDriverLogLevelArgs(this.logLevel), '--enable-chrome-logs')
+			.addArguments(
+				...DriverUtil.chromeDriverLogLevelArgs(this.logLevel),
+				'--enable-chrome-logs',
+				// a hidden window restart starts a new ChromeDriver: keep the log of the earlier sessions
+				...(this.appendLogs ? ['--append-log'] : []),
+			)
 			.setEnvironment(browserLaunchEnvironment(process.env));
 
 		const launchStartedMs = Date.now();
@@ -348,6 +438,15 @@ export class VSBrowser {
 	}
 
 	/**
+	 * Whether VS Code runs with a hidden window (experimental `--hidden_window`). VS Code is then in
+	 * extension test mode: it never shows dialogs (confirmations are auto-accepted, other
+	 * dialogs fail), so suites that test dialogs can skip themselves based on this.
+	 */
+	get isHiddenWindow(): boolean {
+		return this.hiddenWindow;
+	}
+
+	/**
 	 * Returns the vscode version as string
 	 */
 	get version(): string {
@@ -440,14 +539,23 @@ export class VSBrowser {
 	 * Terminates the webdriver/browser
 	 */
 	async quit(): Promise<void> {
+		if (!this._driver) {
+			// the session was never created (e.g. VS Code failed to launch): nothing to shut down
+			return;
+		}
 		try {
 			const entries = await this._driver.manage().logs().get(logging.Type.DRIVER);
 			const logFile = path.join(this.storagePath, 'test.log');
-			const logStream = fs.createWriteStream(logFile, { flags: 'w' });
+			// a hidden window restart ends a session mid-run: keep the log of the earlier sessions
+			const logStream = fs.createWriteStream(logFile, { flags: this.appendLogs ? 'a' : 'w' });
+			if (this.appendLogs) {
+				logStream.write(`\n----- VS Code restarted at ${new Date().toLocaleTimeString()} -----\n`);
+			}
 			for (const entry of entries) {
 				logStream.write(`[${new Date(entry.timestamp).toLocaleTimeString()}][${entry.level.name}] ${entry.message}`);
 			}
 			logStream.end();
+			this.appendLogs = true;
 		} catch (err) {
 			console.error('Failed to collect driver logs before shutdown:', err);
 		} finally {
@@ -477,6 +585,252 @@ export class VSBrowser {
 	 */
 	getScreenshotsDir(): string {
 		return path.join(this.storagePath, 'screenshots', this._startTimestamp);
+	}
+
+	/**
+	 * Get the folder of the failure reports of this run: a JSON report of each failed test and hook,
+	 * and `failures.json`
+	 * @returns string path to the reports folder
+	 */
+	getReportsDir(): string {
+		return path.join(this.storagePath, 'reports', this._startTimestamp);
+	}
+
+	/**
+	 * Resize the VS Code window, for example to run a test at several window sizes.
+	 * Resolves once the workbench has been laid out at the new size.
+	 *
+	 * The size is the size of the window in CSS pixels, without the invisible resize borders
+	 * Windows adds around it; VS Code's zoom level does not change it.
+	 *
+	 * The window cannot get larger than the screen (on Linux CI, the Xvfb screen) or smaller
+	 * than VS Code's minimum of 400x270; it then stops at the nearest size it can take, and
+	 * the returned size tells which one. VS Code starts maximized. Windows, and some Linux
+	 * window managers, keep a maximized window at its size, so on Windows and Linux this method
+	 * first unmaximizes the window with the restore button VS Code draws in the title bar with
+	 * `"window.controlsStyle": "custom"`, an ExTester default. The window stays at the new size, also when a folder is opened or
+	 * the window reloads, until `setSize` is called again.
+	 *
+	 * Selenium's `driver.manage().window().setRect()` does not work against VS Code (Electron
+	 * lacks the DevTools command ChromeDriver uses for it), so use this method instead.
+	 *
+	 * Like {@link reloadWindow}, this switches WebDriver back to the top document, out of a
+	 * webview frame a test may have switched to.
+	 *
+	 * @param width outer width of the window in CSS pixels
+	 * @param height outer height of the window in CSS pixels
+	 * @param timeout how long to wait for the window and the layout to settle, in milliseconds (default: 10,000)
+	 * @returns the size the window ended up with
+	 *
+	 * @example
+	 * for (const [width, height] of [[1920, 1080], [1280, 720], [800, 600]]) {
+	 *   await VSBrowser.instance.setSize(width, height);
+	 *   expect(await new ActivityBar().getViewControl('Explorer')).not.to.be.undefined;
+	 * }
+	 */
+	async setSize(width: number, height: number, timeout: number = 10_000): Promise<WindowSize> {
+		validateWindowSize(width, height);
+		await this._driver.switchTo().defaultContent();
+		this.requestedSize = { width, height };
+		this.sizeBeforeMaximize = undefined;
+		return this.applySize(width, height, timeout);
+	}
+
+	/** Resize the window, unmaximizing it first: Windows keeps a maximized window at its size. */
+	private async applySize(width: number, height: number, timeout: number): Promise<WindowSize> {
+		await this.unmaximizeWithButton(timeout);
+		const inset = await this.frameInset(timeout);
+		return resizeWindow(this._driver, width, height, timeout, { inset });
+	}
+
+	/**
+	 * How much the outer size the page reports exceeds the window size: on Windows the outer size
+	 * of a normal window includes the invisible resize borders, which `resizeTo` leaves out. A
+	 * window the OS has maximized has no such borders: its outer size is the work area.
+	 *
+	 * The borders are measured once per session, the first time a method that changes the size
+	 * finds the window not maximized; measuring resizes the window briefly. Without `timeout`
+	 * nothing is measured, so that reading the size never changes the window: until the first
+	 * measurement, a window that is not maximized reports its outer size with the borders.
+	 *
+	 * @param timeout how long measuring may take; leave out to not measure
+	 */
+	private async frameInset(timeout?: number): Promise<WindowSize> {
+		if (process.platform !== 'win32' || (await new TitleBar().getWindowControls().isMaximized())) {
+			return NO_INSET;
+		}
+		if (this.inset || timeout === undefined) {
+			return this.inset ?? NO_INSET;
+		}
+		const outer = await readWindowSize(this._driver);
+		if (this.insetFailedAt?.width === outer.width && this.insetFailedAt.height === outer.height) {
+			return NO_INSET;
+		}
+		const inset = await measureFrameInset(this._driver, timeout);
+		if (!inset) {
+			this.insetFailedAt = outer;
+			console.log(
+				'\x1b[33m%s\x1b[0m',
+				`WARNING: Could not measure the frame around the ${outer.width}x${outer.height} VS Code window: sizes include its invisible borders.`,
+			);
+			return NO_INSET;
+		}
+		console.log(`ExTester: measured a ${inset.width}x${inset.height} frame around the ${outer.width}x${outer.height} VS Code window`);
+		this.inset = inset;
+		return inset;
+	}
+
+	/**
+	 * Unmaximize a window the OS has maximized with the restore button VS Code draws in the
+	 * title bar on Windows and Linux ("window.controlsStyle": "custom", an ExTester default).
+	 * VS Code offers no other way to unmaximize from the page.
+	 *
+	 * @returns the settled window state after unmaximizing, or undefined when there was no restore
+	 * button or the OS did not unmaximize the window (Xvfb without a window manager)
+	 */
+	private async unmaximizeWithButton(timeout: number): Promise<WindowState | undefined> {
+		const controls = new TitleBar().getWindowControls();
+		const before = await readWindowSize(this._driver);
+		if (!(await controls.restore())) {
+			return undefined;
+		}
+		// the button turns back into the maximize button once the OS has unmaximized the window
+		if (!(await this.waitOrTimeOut(async () => !(await controls.isMaximized()), timeout))) {
+			return undefined;
+		}
+		return waitForLayout(this._driver, timeout, `The VS Code window did not settle after restoring within ${timeout} ms`, undefined, before);
+	}
+
+	/**
+	 * Maximize the window with the maximize button VS Code draws in the title bar on Windows and
+	 * Linux. Without a window manager (Xvfb), or with a hidden window, the OS does not maximize it.
+	 *
+	 * The OS maximizes a window at once, and VS Code then shows the restore button. When that does
+	 * not happen within a few seconds the OS will not maximize the window, so this does not wait
+	 * for the whole timeout before the caller falls back to resizing the window.
+	 *
+	 * @returns the settled window state after maximizing, or undefined when the window was not maximized
+	 */
+	private async maximizeWithButton(area: WorkArea, timeout: number): Promise<WindowState | undefined> {
+		const controls = new TitleBar().getWindowControls();
+		// VS Code ignores maximize requests for a hidden window, which must never be shown
+		if (this.hiddenWindow || !(await controls.maximize())) {
+			return undefined;
+		}
+		// a maximized window has no frame (frameInset), so its outer size is compared with the work area
+		const maximized = async () => (await controls.isMaximized()) && fillsWorkArea(await readWindowSize(this._driver), area);
+		if (!(await this.waitOrTimeOut(maximized, Math.min(timeout, MAXIMIZE_WAIT_MS)))) {
+			return undefined;
+		}
+		return waitForLayout(this._driver, timeout, `The VS Code window did not settle after maximizing within ${timeout} ms`);
+	}
+
+	/** Waits for the condition; resolves to false on a timeout and rethrows any other error. */
+	private async waitOrTimeOut(condition: () => Promise<boolean>, timeout: number): Promise<boolean> {
+		try {
+			await this._driver.wait(condition, timeout);
+			return true;
+		} catch (err) {
+			if (err instanceof error.TimeoutError) {
+				return false;
+			}
+			throw err;
+		}
+	}
+
+	/**
+	 * Maximize the VS Code window: make it fill the screen's work area (the screen without the
+	 * taskbar, Dock or menu bar), as the title bar's maximize button does. Resolves once the
+	 * workbench has been laid out at the new size. Does nothing when the window already fills
+	 * the work area, as it does when VS Code starts.
+	 *
+	 * On Windows and Linux this presses the maximize button of the title bar, which VS Code draws
+	 * with `"window.controlsStyle": "custom"` (an ExTester default). On macOS, and when the OS
+	 * does not maximize the window (Xvfb without a window manager, a hidden window), the window
+	 * is moved and resized to the work area instead: it then has the size and position of a
+	 * maximized window, but the OS does not mark it as maximized.
+	 *
+	 * Like {@link setSize}, this switches WebDriver back to the top document.
+	 *
+	 * @param timeout how long to wait for the window and the layout to settle, in milliseconds (default: 10,000)
+	 * @returns the size the window ended up with
+	 */
+	async maximize(timeout: number = 10_000): Promise<WindowSize> {
+		await this._driver.switchTo().defaultContent();
+		const area = await readWorkArea(this._driver);
+		const inset = await this.frameInset(timeout);
+		const current = await readWindowSize(this._driver, inset);
+		if (fillsWorkArea(current, area)) {
+			return current;
+		}
+		const settled = await this.maximizeWithButton(area, timeout);
+		// macOS has no maximize button in the page: fill the work area instead
+		const size = settled ? sizeOf(settled, await this.frameInset()) : await fillWorkArea(this._driver, area, timeout, undefined, inset);
+		// a window that spans the work area in one direction would fill the screen again when
+		// restored to its size: restore() then uses the restore button or the default size instead
+		const spans = current.width >= area.width - WORK_AREA_TOLERANCE || current.height >= area.height - WORK_AREA_TOLERANCE;
+		this.sizeBeforeMaximize = spans ? undefined : current;
+		// a restarted hidden window opens maximized anyway
+		this.requestedSize = undefined;
+		return size;
+	}
+
+	/**
+	 * Restore a maximized VS Code window: give it back the size it had before {@link maximize}.
+	 * When VS Code started maximized, there is no such size: on Windows and Linux the title bar's
+	 * restore button gives the window the size the OS restores it to; otherwise (macOS, or when
+	 * that still fills the screen) the window gets VS Code's default size for a new window,
+	 * 1200x800, or 80% of the work area when that is smaller. Does nothing when the window is
+	 * not maximized.
+	 *
+	 * Like {@link setSize}, this switches WebDriver back to the top document.
+	 *
+	 * @param timeout how long to wait for the window and the layout to settle, in milliseconds (default: 10,000)
+	 * @returns the size the window ended up with
+	 */
+	async restore(timeout: number = 10_000): Promise<WindowSize> {
+		await this._driver.switchTo().defaultContent();
+		const area = await readWorkArea(this._driver);
+		const inset = await this.frameInset(timeout);
+		const current = await readWindowSize(this._driver, inset);
+		if (!fillsWorkArea(current, area)) {
+			return current;
+		}
+		// the OS knows the size to restore a window that started maximized
+		const settled = this.sizeBeforeMaximize ? undefined : await this.unmaximizeWithButton(timeout);
+		if (settled) {
+			const restored = sizeOf(settled, await this.frameInset(timeout));
+			if (!fillsWorkArea(restored, area)) {
+				return restored;
+			}
+		}
+		const size = this.sizeBeforeMaximize ?? defaultRestoredSize(area);
+		this.sizeBeforeMaximize = undefined;
+		return this.setSize(size.width, size.height, timeout);
+	}
+
+	/**
+	 * Whether the VS Code window is maximized: whether it fills the screen's work area. This is
+	 * also true after {@link setSize} with the size of the work area, and after {@link maximize}
+	 * resized the window instead of the OS maximizing it (macOS, Xvfb without a window manager, a
+	 * hidden window). `WindowControls.isMaximized()` differs: it tells whether the OS has the
+	 * window maximized, which VS Code shows with the restore button.
+	 *
+	 * Like {@link setSize}, this switches WebDriver back to the top document.
+	 */
+	async isMaximized(): Promise<boolean> {
+		await this._driver.switchTo().defaultContent();
+		return fillsWorkArea(await readWindowSize(this._driver, await this.frameInset()), await readWorkArea(this._driver));
+	}
+
+	/**
+	 * Get the current outer size of the VS Code window in CSS pixels.
+	 *
+	 * Like {@link setSize}, this switches WebDriver back to the top document.
+	 */
+	async getSize(): Promise<WindowSize> {
+		await this._driver.switchTo().defaultContent();
+		return readWindowSize(this._driver, await this.frameInset());
 	}
 
 	/**
@@ -511,6 +865,12 @@ export class VSBrowser {
 		}
 
 		this.warnShadowedSettings(paths);
+		if (this.hiddenWindow && paths.some(isFolderOrWorkspace)) {
+			await this.relaunchWithResources(paths);
+			this.opened = trackOpened(this.opened, paths, isFolderOrWorkspace);
+			await this.waitForWorkbench(undefined, waitForFn);
+			return;
+		}
 		const code = new CodeUtil(this.storagePath, this.releaseType, this.extensionsFolder);
 		code.open(...paths);
 		await this.waitForWorkbench(undefined, waitForFn);
@@ -541,6 +901,109 @@ export class VSBrowser {
 				}
 			}
 		}
+		// tracked only once they are open, so a failed open does not change what a hidden reload reopens
+		this.opened = trackOpened(this.opened, paths, isFolderOrWorkspace);
+	}
+
+	/**
+	 * Reload the VS Code window (`Developer: Reload Window`) and wait until the workbench is back.
+	 *
+	 * With a hidden window VS Code runs in extension test mode, where it exits instead of reloading.
+	 * ExTester then restarts it with the same folder or workspace and reopens the files that were
+	 * opened through ExTester (`openResources()` or the launch resources) and are still open, with the
+	 * active one last so it is active again. Saved files, settings and files an extension wrote carry
+	 * over. Not restored: unsaved changes (hot exit), extension `globalState` and `workspaceState`
+	 * (VS Code keeps storage in memory in test mode), the editor layout and groups, editors not opened
+	 * through ExTester, and editors reopened with another editor ("Reopen With"). Tests of those still
+	 * need a visible window.
+	 *
+	 * @param waitForFn optional function to run once the workbench is back
+	 *
+	 * @example
+	 * await VSBrowser.instance.reloadWindow(async () => {
+	 *   await waitForMyExtensionToActivate();
+	 * });
+	 */
+	async reloadWindow(waitForFn?: () => void | Promise<any>): Promise<void> {
+		// the editor tabs and the workbench are in the top document, not in a webview frame a test may have switched to
+		await this._driver.switchTo().defaultContent();
+		if (this.hiddenWindow) {
+			const open = await this.openEditorFiles();
+			await this.relaunchWithResources([...this.opened.workspace, ...open]);
+			await this.waitForWorkbench(undefined, waitForFn);
+			return;
+		}
+		const workbench = await this._driver.findElement(By.css('.monaco-workbench'));
+		await new Workbench().executeCommand('workbench.action.reloadWindow');
+		await this._driver.wait(
+			async () => {
+				try {
+					await workbench.isDisplayed();
+					return false;
+				} catch {
+					return true; // the old workbench is gone
+				}
+			},
+			15_000,
+			'The window did not reload within 15 s. Something may block it, such as a "Save changes?" dialog when hot exit is off, or the reload command did not run.',
+		);
+		await this.waitForWorkbench(undefined, waitForFn);
+	}
+
+	/** Files opened through ExTester that are still open in an editor and still exist, the active one last. */
+	private async openEditorFiles(): Promise<string[]> {
+		let titles: string[] = [];
+		let activeTitle: string | undefined;
+		try {
+			titles = await new EditorView().getOpenEditorTitles();
+			const active = await this._driver.findElements(By.css('.editor-group-container.active .tab.active'));
+			activeTitle = active.length > 0 ? await new EditorTab(active[0], new EditorView()).getTitle() : undefined;
+		} catch (err) {
+			// only a window without an editor area counts as having no editors open
+			if ((err as Error).name !== 'NoSuchElementError') {
+				throw err;
+			}
+		}
+		return filesToReopen(this.opened.files, titles, activeTitle);
+	}
+
+	/**
+	 * Open a folder or workspace in hidden window mode. VS Code's extension test mode
+	 * (required for `--hidden-window`) exits instead of switching the window to another
+	 * folder, so VS Code is restarted with the resources as launch arguments. The new
+	 * session is moved into the existing WebDriver object, so `VSBrowser.instance.driver`
+	 * references held by tests stay valid; elements found before go stale, exactly as
+	 * they do when a visible window reloads into another folder.
+	 */
+	private async relaunchWithResources(resources: string[]): Promise<void> {
+		if (!this.codePath) {
+			throw new Error('Cannot open resources before VS Code was started');
+		}
+		console.log(`Hidden window: restarting VS Code to open ${resources.join(', ')}`);
+		const startedMs = Date.now();
+		const driver = this._driver;
+		const previousExecutor = driver.getExecutor();
+		// WebDriver.quit() returns before closing a BiDi connection when a quit hook is set,
+		// as it is for ChromeDriver, so close it here: the new session needs its own.
+		await closeBidiConnection(driver);
+		await this.quit();
+		this.appendLogs = true;
+		await this.launch(this.codePath, resources);
+		adoptSession(driver, this._driver);
+		this._driver = driver;
+		forwardToCurrentSession(previousExecutor, driver);
+		initPageObjects(this.codeVersion, VSBrowser.baseVersion, getLocatorsPath(), this._driver, VSBrowser.browserName, this.customPageObjects?.locatorsPath);
+		if (this.requestedSize) {
+			// the new VS Code process opens its window maximized again
+			await this.waitForWorkbench();
+			try {
+				await this.applySize(this.requestedSize.width, this.requestedSize.height, 10_000);
+			} catch (err) {
+				// the new window is usable at any size: do not fail the restart over it
+				console.log('\x1b[33m%s\x1b[0m', `WARNING: Could not resize the restarted VS Code window: ${err}`);
+			}
+		}
+		console.log(`Hidden window: VS Code restarted in ${Date.now() - startedMs} ms`);
 	}
 
 	/**
@@ -565,4 +1028,12 @@ export class VSBrowser {
 			return false;
 		}
 	}
+}
+
+/** A folder, or a `.code-workspace` file: opening it switches the window's workspace. */
+function isFolderOrWorkspace(resource: string): boolean {
+	if (path.extname(resource) === '.code-workspace') {
+		return true;
+	}
+	return fs.existsSync(resource) && fs.statSync(resource).isDirectory();
 }

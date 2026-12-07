@@ -115,11 +115,21 @@ describe('Output View/Text Views', function () {
 		before(async function () {
 			this.timeout(20_000);
 			const wait = getWaitHelper();
-			// Ensure bottom bar is open before switching to terminal
+			// Reopen the bottom bar so that the terminal is first typed into right after the shortcut that opens the panel
+			await panel.toggle(false);
 			await panel.toggle(true);
 			terminal = await panel.openTerminalView();
 			// Wait for terminal to stabilize
 			await wait.forStable(terminal, { timeout: 5000 });
+		});
+
+		it('executeCommand works as the first input of the terminal', async function () {
+			this.timeout(15_000);
+			const marker = 'extesterfirstinput';
+			// split the marker in the typed command, so that only the echoed output matches it
+			const command = process.platform === 'win32' ? `echo ('extester' + 'firstinput')` : `echo extester""firstinput`;
+			await terminal.executeCommand(command, 5000);
+			expect(await terminal.getText()).to.have.string(marker);
 		});
 
 		it('getText returns all current text', async function () {
@@ -138,10 +148,57 @@ describe('Output View/Text Views', function () {
 			expect(text).not.empty;
 		});
 
+		it('executeCommand waits for the command to finish', async function () {
+			this.timeout(30_000);
+			const command = `${process.platform === 'win32' ? 'start-sleep -s' : 'sleep'} 3`;
+			const start = Date.now();
+			await terminal.executeCommand(command, 15_000);
+			expect(Date.now() - start).to.be.at.least(2_800);
+		});
+
 		it('executeCommand works', async function () {
 			const command = `${process.platform === 'win32' ? 'start-sleep -s' : 'sleep'} 2`;
 			await terminal.executeCommand(command, 5000);
 			expect(await terminal.getText()).to.have.string('sleep');
+		});
+
+		it('executeCommand detects a command that clears the terminal', async function () {
+			this.timeout(20_000);
+			const start = Date.now();
+			await terminal.executeCommand('clear', 10_000);
+			expect(Date.now() - start).to.be.below(5_000);
+		});
+
+		it('executeCommand waits for a command with more output than the terminal shows', async function () {
+			this.timeout(30_000);
+			const numbers = process.platform === 'win32' ? '1..300' : 'seq 1 300';
+			await terminal.executeCommand(`${numbers}; echo extester'long'`, 15_000);
+			expect(await terminal.getText()).to.have.string('extesterlong');
+		});
+
+		it('executeCommand throws when the command does not finish in time', async function () {
+			this.timeout(30_000);
+			const command = `${process.platform === 'win32' ? 'start-sleep -s' : 'sleep'} 3`;
+			let message = '';
+			try {
+				await terminal.executeCommand(command, 1000);
+			} catch (err) {
+				message = (err as Error).message;
+			}
+			expect(message).to.have.string('did not complete within 1000ms');
+			// let the command finish, so the next test starts at an idle prompt
+			await VSBrowser.instance.driver.sleep(3000);
+		});
+
+		it('executeCommand without a timeout does not wait, even behind a running command', async function () {
+			this.timeout(30_000);
+			const sleep = process.platform === 'win32' ? 'start-sleep -s' : 'sleep';
+			const start = Date.now();
+			await terminal.executeCommand(`${sleep} 3`);
+			await terminal.executeCommand(`${sleep} 1`);
+			expect(Date.now() - start).to.be.below(1_500);
+			// let both commands finish, so the next test starts at an idle prompt
+			await VSBrowser.instance.driver.sleep(5000);
 		});
 
 		it('newTerminal opens a new term channel', async function () {
@@ -159,5 +216,54 @@ describe('Output View/Text Views', function () {
 			);
 			expect(expectedChannel).contains(await terminal.getCurrentChannel());
 		});
+
+		it('executeCommand works with more than one terminal', async function () {
+			// https://github.com/redhat-developer/vscode-extension-tester/issues/1494
+			// the hidden terminal's input comes first in the DOM
+			this.timeout(30_000);
+			await terminal.newTerminal();
+			await terminal.executeCommand(`echo extester'1494'`, 5000);
+			await waitForTerminalOutput('extester1494');
+		});
+
+		it('executeCommand types into the active split terminal when the terminal has no focus', async function () {
+			this.timeout(30_000);
+			const workbench = new Workbench();
+			await workbench.executeCommand('Terminal: Split Terminal');
+			// compare the terminal number only, a new terminal's name changes once its shell has started
+			const splitNumber = async () => (await terminal.getCurrentChannel()).split(':')[0];
+			const activeSplit = await splitNumber();
+			await workbench.executeCommand('View: Show Explorer');
+			const focused = await VSBrowser.instance.driver.switchTo().activeElement();
+			expect(await focused.getAttribute('class')).not.contains('xterm-helper-textarea');
+			await terminal.executeCommand(`echo extester'split'`, 5000);
+			// typing into another split would make that split the active one
+			expect(await splitNumber()).equals(activeSplit);
+			await waitForTerminalOutput('extestersplit');
+		});
+
+		it('executeCommand returns when the command closes the terminal', async function () {
+			this.timeout(20_000);
+			const start = Date.now();
+			// 0 waits with no limit, so this hangs unless a closed terminal ends the wait
+			await terminal.executeCommand('exit', 0);
+			expect(Date.now() - start).to.be.below(10_000);
+		});
+
+		/**
+		 * The typed command contains quotes (extester'1494'), so only the command's output contains the joined text.
+		 */
+		async function waitForTerminalOutput(output: string): Promise<void> {
+			await waitFor(
+				async () => {
+					try {
+						return (await terminal.getText()).includes(output);
+					} catch (err) {
+						return false;
+					}
+				},
+				{ timeout: 10000, pollInterval: 500, message: `Terminal output '${output}' did not appear` },
+			);
+		}
 	});
 });
