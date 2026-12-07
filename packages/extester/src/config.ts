@@ -41,6 +41,12 @@ export interface ExTesterSetupConfig {
 	installDependencies?: boolean;
 	/** Skip using a cached download and fetch a fresh copy. Defaults to `false`. */
 	noCache?: boolean;
+	/** Path to an installed VS Code or editor built on it (macOS `.app` bundle, install folder, or its executable) to test in instead of downloading VS Code. Defaults to `$CODE_PATH`. */
+	codePath?: string;
+	/** Editor profile (`vscode`, `vscodium`, `bob`, `bob-insiders`) to find in its default install location when `codePath` is not set. Defaults to `$CODE_EDITOR`. */
+	editor?: string;
+	/** VS Code version the installed editor is built on, when its product.json does not tell. Defaults to `$CODE_BASE_VERSION`. */
+	codeBaseVersion?: string;
 }
 
 /**
@@ -82,6 +88,12 @@ export interface ExTesterRunConfig {
 	locale?: string;
 	/** Experimental: launch VS Code (1.147+) with a window that is never shown or focused, so a local run does not take over the screen. Defaults to `false`. */
 	hiddenWindow?: boolean;
+	/** Path to an installed VS Code or editor built on it (macOS `.app` bundle, install folder, or its executable) to test in instead of downloading VS Code. Defaults to `$CODE_PATH`. */
+	codePath?: string;
+	/** Editor profile (`vscode`, `vscodium`, `bob`, `bob-insiders`) to find in its default install location when `codePath` is not set. Defaults to `$CODE_EDITOR`. */
+	editor?: string;
+	/** VS Code version the installed editor is built on, when its product.json does not tell. Defaults to `$CODE_BASE_VERSION`. */
+	codeBaseVersion?: string;
 }
 
 /**

@@ -28,6 +28,17 @@ import { Unpack } from './unpack';
 import { logging } from 'selenium-webdriver';
 import { Download } from './download';
 import { DEFAULT_STORAGE_FOLDER } from '../extester';
+import {
+	CODE_PATH_ENV,
+	CODE_EDITOR_ENV,
+	CODE_BASE_VERSION_ENV,
+	describeInstalledEditor,
+	installedEditorOptionsFromEnv,
+	resolveInstalledEditor,
+	wantsInstalledEditor,
+	type InstalledEditor,
+	type InstalledEditorOptions,
+} from './installedEditor';
 
 export enum ReleaseQuality {
 	Stable = 'stable',
@@ -419,31 +430,59 @@ export class CodeUtil {
 	private readonly coverage: boolean | undefined;
 	private readonly env: NodeJS.ProcessEnv = { ...process.env };
 	private cachedCodeVersion: string | undefined;
+	private readonly installedEditor: InstalledEditor | undefined;
+	private warnedVersionIgnored = false;
 
 	/**
 	 * Create an instance of code handler
 	 * @param folder Path to folder where all the artifacts will be stored.
 	 * @param extensionsFolder Path to use as extensions directory by VS Code.
 	 * Defaults to the `EXTENSIONS_FOLDER` environment variable when not given.
+	 * @param installed An installed editor to test in instead of downloading VS Code.
+	 * Defaults to the `CODE_PATH`, `CODE_EDITOR` and `CODE_BASE_VERSION` environment variables.
 	 */
-	constructor(folder: string = DEFAULT_STORAGE_FOLDER, type: ReleaseQuality = ReleaseQuality.Stable, extensionsFolder?: string, coverage?: boolean) {
+	constructor(
+		folder: string = DEFAULT_STORAGE_FOLDER,
+		type: ReleaseQuality = ReleaseQuality.Stable,
+		extensionsFolder?: string,
+		coverage?: boolean,
+		installed?: InstalledEditorOptions,
+	) {
 		this.availableVersions = [];
 		this.downloadPlatform = this.getPlatform();
 		this.downloadFolder = path.resolve(folder);
-		const extensionsDir = extensionsFolder ?? process.env.EXTENSIONS_FOLDER;
+		const installedOptions = installedEditorOptionsFromEnv(installed);
+		const useInstalled = wantsInstalledEditor(installedOptions);
+		// An installed editor is often the one the user works in: keep the extensions
+		// a test run installs out of its own extensions folder.
+		const extensionsDir = extensionsFolder ?? process.env.EXTENSIONS_FOLDER ?? (useInstalled ? path.join(this.downloadFolder, 'extensions') : undefined);
 		this.extensionsFolder = extensionsDir ? path.resolve(extensionsDir) : undefined;
 		this.coverage = coverage;
-		this.releaseType = type;
 
-		if (type === ReleaseQuality.Stable) {
+		if (useInstalled) {
+			const editor = resolveInstalledEditor(installedOptions);
+			this.installedEditor = editor;
+			this.releaseType = editor.quality === 'insider' ? ReleaseQuality.Insider : ReleaseQuality.Stable;
+			this.codeFolder = editor.root;
+			this.executablePath = editor.executablePath;
+			this.macExecutableResolved = true;
+			this.cliPath = editor.cliPath;
+			this.cliPathResolved = true;
+			this.availableVersions = [editor.baseVersion];
+			this.cachedCodeVersion = editor.baseVersion;
+		} else if (type === ReleaseQuality.Stable) {
+			this.releaseType = type;
 			this.codeFolder = path.join(this.downloadFolder, process.platform === 'darwin' ? 'Visual Studio Code.app' : `VSCode-${this.downloadPlatform}`);
 		} else {
+			this.releaseType = type;
 			this.codeFolder = path.join(
 				this.downloadFolder,
 				process.platform === 'darwin' ? 'Visual Studio Code - Insiders.app' : `VSCode-${this.downloadPlatform}-insider`,
 			);
 		}
-		this.findExecutables();
+		if (!this.installedEditor) {
+			this.findExecutables();
+		}
 		// remove unsafe env variables from current process to avoid spam messages like:
 		// Node.js environment variables are disabled because this process is invoked by other apps.
 		// See https://github.com/microsoft/vscode/issues/204005
@@ -469,7 +508,26 @@ export class CodeUtil {
 	 */
 	async resolveVersion(version: string): Promise<string> {
 		await this.checkCodeVersion(version);
-		return version === 'latest' ? this.availableVersions[0] : version;
+		return this.toLiteralVersion(version);
+	}
+
+	/**
+	 * The VS Code version a requested version stands for: `latest` is the newest
+	 * available one, and an installed editor always stands for the VS Code version
+	 * it is built on.
+	 */
+	private toLiteralVersion(version: string | undefined): string {
+		if (this.installedEditor) {
+			return this.installedEditor.baseVersion;
+		}
+		return version === undefined || version === 'latest' ? this.availableVersions[0] : version;
+	}
+
+	/**
+	 * The installed editor tests run in, when `--code_path` or `--editor` is set
+	 */
+	getInstalledEditor(): InstalledEditor | undefined {
+		return this.installedEditor;
 	}
 
 	/**
@@ -493,8 +551,13 @@ export class CodeUtil {
 	 * @param noCache whether to skip using cached version
 	 */
 	async downloadVSCode(version: string = 'latest', noCache: boolean = false): Promise<void> {
+		if (this.installedEditor) {
+			await this.checkCodeVersion(version);
+			console.log(`Using installed ${describeInstalledEditor(this.installedEditor)}, skipping download`);
+			return;
+		}
 		await this.checkCodeVersion(version);
-		const literalVersion = version === 'latest' ? this.availableVersions[0] : version;
+		const literalVersion = this.toLiteralVersion(version);
 		if (this.releaseType === ReleaseQuality.Stable && literalVersion !== this.availableVersions[0]) {
 			console.log(
 				'\x1b[33m%s\x1b[0m',
@@ -765,8 +828,7 @@ export class CodeUtil {
 		} else {
 			this.availableVersions = [this.getExistingCodeVersion()];
 		}
-		const literalVersion =
-			runOptions.vscodeVersion === undefined || runOptions.vscodeVersion === 'latest' ? this.availableVersions[0] : runOptions.vscodeVersion;
+		const literalVersion = this.toLiteralVersion(runOptions.vscodeVersion);
 
 		// Save the original environment so we can restore it after the test run
 		const savedEnv = { ...process.env };
@@ -779,6 +841,12 @@ export class CodeUtil {
 		} else {
 			delete process.env.EXTENSIONS_FOLDER;
 		}
+		if (this.installedEditor) {
+			// VSBrowser creates its own CodeUtil (e.g. to open resources), which must find the same editor
+			process.env[CODE_PATH_ENV] = this.installedEditor.root;
+			process.env[CODE_EDITOR_ENV] = this.installedEditor.profile.id === 'generic' ? '' : this.installedEditor.profile.id;
+			process.env[CODE_BASE_VERSION_ENV] = this.installedEditor.baseVersion;
+		}
 		applyExtensionDevPath(this.coverage, process.cwd());
 		if (runOptions.hiddenWindow) {
 			process.env[HIDDEN_WINDOW_ENV] = 'true';
@@ -789,7 +857,7 @@ export class CodeUtil {
 			this.releaseType,
 			runOptions.config,
 			runOptions.customPageObjects,
-			this.parseSettings(runOptions.settings ?? DEFAULT_RUN_OPTIONS.settings),
+			{ ...this.installedEditor?.profile.settings, ...this.parseSettings(runOptions.settings ?? DEFAULT_RUN_OPTIONS.settings) },
 			runOptions.cleanup,
 			runOptions.locale,
 			{ keybindings: runOptions.keybindings, snippets: runOptions.snippets },
@@ -816,7 +884,7 @@ export class CodeUtil {
 	 */
 	async getChromiumVersion(codeVersion: string = 'latest'): Promise<string> {
 		await this.checkCodeVersion(codeVersion);
-		const literalVersion = codeVersion === 'latest' ? this.availableVersions[0] : codeVersion;
+		const literalVersion = this.toLiteralVersion(codeVersion);
 
 		// Prefer asking the installed binary itself: in ELECTRON_RUN_AS_NODE mode
 		// process.versions.chrome carries the exact bundled Chromium version, which
@@ -855,7 +923,7 @@ export class CodeUtil {
 	 */
 	async getElectronVersion(codeVersion: string = 'latest'): Promise<string> {
 		await this.checkCodeVersion(codeVersion);
-		const literalVersion = codeVersion === 'latest' ? this.availableVersions[0] : codeVersion;
+		const literalVersion = this.toLiteralVersion(codeVersion);
 
 		const localElectron = this.getVersionFromMatchingInstall(literalVersion, () => this.getRuntimeVersionFromBinary('electron'));
 		if (localElectron) {
@@ -1009,6 +1077,17 @@ export class CodeUtil {
 	 * Check if given version is available in the given stream
 	 */
 	private async checkCodeVersion(vscodeVersion: string): Promise<void> {
+		if (this.installedEditor) {
+			// the installed editor is what it is: a requested version cannot change it
+			if (vscodeVersion !== 'latest' && vscodeVersion !== this.installedEditor.baseVersion && !this.warnedVersionIgnored) {
+				this.warnedVersionIgnored = true;
+				console.warn(
+					'\x1b[33m%s\x1b[0m',
+					`WARNING: VS Code version ${vscodeVersion} is ignored: tests run in the installed editor, which is built on VS Code ${this.installedEditor.baseVersion}`,
+				);
+			}
+			return;
+		}
 		if (this.availableVersions.length < 1) {
 			this.availableVersions = await this.getVSCodeVersions();
 		}

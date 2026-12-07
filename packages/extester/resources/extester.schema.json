@@ -40,6 +40,21 @@
           "description": "Folder used for all test resources (VS Code binary, ChromeDriver, logs). Defaults to $TEST_RESOURCES or $TMPDIR/test-resources.",
           "examples": ["./test-resources"]
         },
+        "codePath": {
+          "type": "string",
+          "description": "Path to an installed VS Code or editor built on it (macOS .app bundle, install folder, or its executable) to test in instead of downloading VS Code. Defaults to $CODE_PATH.",
+          "examples": ["/Applications/IBM Bob.app", "/usr/share/codium"]
+        },
+        "editor": {
+          "type": "string",
+          "description": "Editor profile to find in its default install location when codePath is not set. Defaults to $CODE_EDITOR.",
+          "enum": ["vscode", "vscodium", "bob", "bob-insiders"]
+        },
+        "codeBaseVersion": {
+          "type": "string",
+          "description": "VS Code version the installed editor is built on, when its product.json does not tell. Defaults to $CODE_BASE_VERSION.",
+          "examples": ["1.126.0"]
+        },
         "extensionsDir": {
           "type": "string",
           "description": "VS Code extensions directory override.",
@@ -264,6 +279,21 @@
           "type": "string",
           "description": "Folder used for all test resources. Defaults to $TEST_RESOURCES or $TMPDIR/test-resources.",
           "examples": ["./test-resources"]
+        },
+        "codePath": {
+          "type": "string",
+          "description": "Path to an installed VS Code or editor built on it (macOS .app bundle, install folder, or its executable) to test in instead of downloading VS Code. Defaults to $CODE_PATH.",
+          "examples": ["/Applications/IBM Bob.app", "/usr/share/codium"]
+        },
+        "editor": {
+          "type": "string",
+          "description": "Editor profile to find in its default install location when codePath is not set. Defaults to $CODE_EDITOR.",
+          "enum": ["vscode", "vscodium", "bob", "bob-insiders"]
+        },
+        "codeBaseVersion": {
+          "type": "string",
+          "description": "VS Code version the installed editor is built on, when its product.json does not tell. Defaults to $CODE_BASE_VERSION.",
+          "examples": ["1.126.0"]
         },
         "extensionsDir": {
           "type": "string",

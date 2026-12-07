@@ -26,6 +26,8 @@ import pjson from '../package.json';
 import { globSync } from 'glob';
 import { expandTestFiles, withLocators } from './suite/runner';
 import { assertTypeScriptLoader } from './util/typescript';
+import { compareVersions } from 'compare-versions';
+import { EDITOR_PROFILES, type InstalledEditorOptions } from './util/installedEditor';
 
 /** Returns true when the string contains at least one glob special character. */
 function isGlobPattern(p: string): boolean {
@@ -83,6 +85,8 @@ export * from './browser';
 export * from './suite/mochaHooks';
 export * from '@redhat-developer/page-objects';
 export type { ExTesterConfig, ExTesterSetupConfig, ExTesterRunConfig } from './config';
+export type { InstalledEditorOptions, EditorProfile, InstalledEditor } from './util/installedEditor';
+export { EDITOR_PROFILES };
 
 export interface SetupOptions {
 	/** version of VS Code to test against, defaults to latest */
@@ -125,6 +129,18 @@ export interface ResolvedSetup {
 	codeFolder: string;
 	/** Absolute path ChromeDriver is unpacked to */
 	chromeDriverFolder: string;
+	/** The installed editor tests run in, when `--code_path` or `--editor` is set; `codeFolder` is then its installation */
+	editor?: {
+		/** Editor profile id, `generic` for an editor no profile knows */
+		id: string;
+		name: string;
+		/** The editor's own version from its product.json */
+		version: string | null;
+		/** VS Code version it is built on, the same as `vscodeVersion` */
+		baseVersion: string;
+		executablePath: string;
+		extensionGallery: string;
+	};
 }
 
 /**
@@ -139,9 +155,17 @@ export class ExTester {
 		releaseType: ReleaseQuality = ReleaseQuality.Stable,
 		extensionsDir?: string,
 		coverage?: boolean,
+		installedEditor?: InstalledEditorOptions,
 	) {
-		this.code = new CodeUtil(storageFolder, releaseType, extensionsDir, coverage);
+		this.code = new CodeUtil(storageFolder, releaseType, extensionsDir, coverage, installedEditor);
 		this.chrome = new DriverUtil(storageFolder);
+		const editor = this.code.getInstalledEditor();
+		if (editor && compareVersions(editor.baseVersion, VSCODE_VERSION_MIN) < 0) {
+			console.warn(
+				'\x1b[33m%s\x1b[0m',
+				`WARNING: ${editor.profile.displayName} is built on VS Code ${editor.baseVersion}, older than the oldest VS Code ExTester supports (${VSCODE_VERSION_MIN}). Page objects may not match its UI.`,
+			);
+		}
 	}
 
 	/**
@@ -170,6 +194,24 @@ export class ExTester {
 			storage: this.code.getStorageFolder(),
 			codeFolder: this.code.getCodeFolder(),
 			chromeDriverFolder: this.chrome.getChromeDriverFolder(),
+			...this.describeEditor(),
+		};
+	}
+
+	private describeEditor(): Pick<ResolvedSetup, 'editor'> {
+		const editor = this.code.getInstalledEditor();
+		if (!editor) {
+			return {};
+		}
+		return {
+			editor: {
+				id: editor.profile.id,
+				name: editor.product.nameLong ?? editor.profile.displayName,
+				version: editor.product.version ?? null,
+				baseVersion: editor.baseVersion,
+				executablePath: editor.executablePath,
+				extensionGallery: editor.gallery,
+			},
 		};
 	}
 
