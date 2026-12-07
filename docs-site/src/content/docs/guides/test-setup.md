@@ -42,6 +42,7 @@ To run TypeScript tests without compiling them first, see [TypeScript Tests](/vs
   ```
 
 - `CODE_TYPE` - release stream to use when `-t`/`--type` is not passed; `insider` selects the insider stream, anything else selects stable.
+- `CODE_PATH` - path of an installed VS Code or editor built on it to test in instead of downloading VS Code, the same as `--code_path`. `CODE_EDITOR` finds a known editor in its default install location (`--editor`), and `CODE_BASE_VERSION` sets the VS Code version it is built on (`--code_base_version`). See [Testing in Other Editors](/vscode-extension-tester/guides/other-editors/).
 - `EXTESTER_HIDDEN_WINDOW` - (experimental) `true` launches VS Code (1.147+) with a window that is never shown or focused, the same as `--hidden_window`. See [Running With a Hidden Window](/vscode-extension-tester/guides/hidden-window/).
 - `MOCHA_GREP` / `MOCHA_INVERT` - override Mocha's `grep`/`invert` for the run without touching the mocharc file (`MOCHA_INVERT` applies only for the exact string `"true"`).
 
@@ -64,6 +65,9 @@ Options:
   -t, --type <type>             # Type of VS Code release (stable/insider)
   -n, --no_cache                # Disable caching of VS Code download (default: false)
   --config <path>               # Path to extester.config.json configuration file
+  --code_path <path>            # Test in an installed editor instead of downloading VS Code. See the Testing in Other Editors guide.
+  --editor <id>                 # Test in a known editor (vscode, vscodium, bob, bob-insiders) found in its default install location
+  --code_base_version <version> # VS Code version the installed editor is built on, when its product.json does not tell
   -h, --help                    # output usage information
 ```
 
@@ -82,6 +86,9 @@ Options:
   -t, --type <type>             # Type of VS Code release (stable/insider)
   -n, --no_cache                # Disable caching of ChromeDriver download (default: false)
   --config <path>               # Path to extester.config.json configuration file
+  --code_path <path>            # Test in an installed editor instead of downloading VS Code. See the Testing in Other Editors guide.
+  --editor <id>                 # Test in a known editor (vscode, vscodium, bob, bob-insiders) found in its default install location
+  --code_base_version <version> # VS Code version the installed editor is built on, when its product.json does not tell
   -h, --help                    # display help for command
 ```
 
@@ -102,6 +109,9 @@ Options:
   -t, --type <type>                            # Type of VS Code release (stable/insider)
   -i, --install_dependencies                   # Automatically install extensions your extension depends on (default: false)
   --config <path>                              # Path to extester.config.json configuration file
+  --code_path <path>                           # Test in an installed editor instead of downloading VS Code. See the Testing in Other Editors guide.
+  --editor <id>                                # Test in a known editor (vscode, vscodium, bob, bob-insiders) found in its default install location
+  --code_base_version <version>                # VS Code version the installed editor is built on, when its product.json does not tell
   -h, --help                                   # display help for command
 
 ```
@@ -121,6 +131,9 @@ Options:
   -t, --type <type>                            # Type of VS Code release (stable/insider)
   -p, --pre_release                            # Installs the pre-release version of the extension
   --config <path>                              # Path to extester.config.json configuration file
+  --code_path <path>                           # Test in an installed editor instead of downloading VS Code. See the Testing in Other Editors guide.
+  --editor <id>                                # Test in a known editor (vscode, vscodium, bob, bob-insiders) found in its default install location
+  --code_base_version <version>                # VS Code version the installed editor is built on, when its product.json does not tell
   -h, --help                                   # display help for command
 ```
 
@@ -143,6 +156,9 @@ Options:
   -i, --install_dependencies                   # Automatically install extensions your extension depends on (default: false)
   -n, --no_cache                               # Disable caching of VS Code and ChromeDriver downloads (default: false)
   --config <path>                              # Path to extester.config.json configuration file
+  --code_path <path>                           # Test in an installed editor instead of downloading VS Code. See the Testing in Other Editors guide.
+  --editor <id>                                # Test in a known editor (vscode, vscodium, bob, bob-insiders) found in its default install location
+  --code_base_version <version>                # VS Code version the installed editor is built on, when its product.json does not tell
   -h, --help                                   # display help for command
 ```
 
@@ -173,6 +189,9 @@ Options:
   -r, --open_resource <resources...>           # Open resources in VS Code. Multiple files and folders can be specified.
   -p, --custom_page_objects <path>             # Path to a JavaScript or TypeScript locator contribution file for custom page objects
   --config <path>                              # Path to extester.config.json configuration file
+  --code_path <path>                           # Test in an installed editor instead of downloading VS Code. See the Testing in Other Editors guide.
+  --editor <id>                                # Test in a known editor (vscode, vscodium, bob, bob-insiders) found in its default install location
+  --code_base_version <version>                # VS Code version the installed editor is built on, when its product.json does not tell
   -h, --help                                   # display help for command
 ```
 
@@ -206,6 +225,9 @@ Options:
   --hidden_window                              # Experimental: launch VS Code (1.147+) with a window that is never shown or focused (default: false). See the Running With a Hidden Window guide.
   -p, --custom_page_objects <path>             # Path to a JavaScript or TypeScript locator contribution file for custom page objects
   --config <path>                              # Path to extester.config.json configuration file
+  --code_path <path>                           # Test in an installed editor instead of downloading VS Code. See the Testing in Other Editors guide.
+  --editor <id>                                # Test in a known editor (vscode, vscodium, bob, bob-insiders) found in its default install location
+  --code_base_version <version>                # VS Code version the installed editor is built on, when its product.json does not tell
   -h, --help                                   # display help for command
 ```
 
@@ -221,6 +243,9 @@ Options:
   -c, --code_version <version>   # Version of VS Code; use `min`/`max` for the oldest/latest version supported by ExTester
   -t, --type <type>              # Type of VS Code release (stable/insider)
   --config <path>                # Path to extester.config.json configuration file
+  --code_path <path>             # Test in an installed editor instead of downloading VS Code. See the Testing in Other Editors guide.
+  --editor <id>                  # Test in a known editor (vscode, vscodium, bob, bob-insiders) found in its default install location
+  --code_base_version <version>  # VS Code version the installed editor is built on, when its product.json does not tell
   --default_version <version>    # Stable version to use when neither --code_version, CODE_VERSION nor the config sets one, instead of `latest`
   -h, --help                     # display help for command
 ```
@@ -384,6 +409,9 @@ Controls VS Code + ChromeDriver download and extension installation. Used by `ge
 | `settings`            | string                    | —                                             | `-o` / `--code_settings`        | Custom `settings.json` applied before setup-phase CLI steps (e.g. proxy settings for marketplace installs) |
 | `installDependencies` | boolean                   | `false`                                       | `-i` / `--install_dependencies` | Install marketplace dependencies automatically                                                             |
 | `noCache`             | boolean                   | `false`                                       | `-n` / `--no_cache`             | Skip cached downloads                                                                                      |
+| `codePath`            | string                    | `$CODE_PATH`                                  | `--code_path`                   | Installed editor to test in instead of downloading VS Code. See [Testing in Other Editors](/vscode-extension-tester/guides/other-editors/) |
+| `editor`              | string                    | `$CODE_EDITOR`                                | `--editor`                      | Known editor (`vscode`, `vscodium`, `bob`, `bob-insiders`) to find in its default install location        |
+| `codeBaseVersion`     | string                    | `$CODE_BASE_VERSION`                          | `--code_base_version`           | VS Code version the installed editor is built on, when its `product.json` does not tell                    |
 
 #### `run` section
 
@@ -408,6 +436,9 @@ Controls test execution inside VS Code. Used by `run-tests` and `setup-and-run`.
 | `customPageObjects` | string                    | —                                             | `-p` / `--custom_page_objects` | Path to a JavaScript or TypeScript locator contribution file                                                                                                                                                                |
 | `locale`            | string                    | —                                             | `-L` / `--locale`              | Display language locale (e.g. `ru`, `zh-cn`). Requires the language pack extension to be installed. See [Locale Testing](/vscode-extension-tester/guides/locale-testing/)                                                                                     |
 | `hiddenWindow`      | boolean                   | `false`                                       | `--hidden_window`              | Experimental: launch VS Code (1.147+) with a window that is never shown or focused. See [Running With a Hidden Window](/vscode-extension-tester/guides/hidden-window/)                                                       |
+| `codePath`          | string                    | `$CODE_PATH`                                  | `--code_path`                  | Installed editor to test in instead of downloading VS Code. See [Testing in Other Editors](/vscode-extension-tester/guides/other-editors/) |
+| `editor`            | string                    | `$CODE_EDITOR`                                | `--editor`                     | Known editor (`vscode`, `vscodium`, `bob`, `bob-insiders`) to find in its default install location |
+| `codeBaseVersion`   | string                    | `$CODE_BASE_VERSION`                          | `--code_base_version`          | VS Code version the installed editor is built on, when its `product.json` does not tell |
 
 #### `runner` section
 
