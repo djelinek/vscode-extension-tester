@@ -216,7 +216,10 @@ describe('Installed editors (#2744)', () => {
 		});
 
 		it('names the known profiles for an unknown --editor', () => {
-			assert.throws(() => resolveInstallation({ editor: 'nope' }, undefined, 'linux'), /Unknown editor profile 'nope'\. Known profiles: vscode/);
+			assert.throws(
+				() => resolveInstallation({ editor: 'nope' }, undefined, 'linux'),
+				/Unknown editor profile 'nope'\. Known profiles: vscode, vscodium, bob/,
+			);
 		});
 
 		it('explains a path that is not an editor', () => {
@@ -296,11 +299,18 @@ describe('Installed editors (#2744)', () => {
 	describe('options', () => {
 		it('reads EXTESTER_CODE_PATH, EXTESTER_EDITOR and EXTESTER_CODE_BASE_VERSION', () => {
 			assert.deepStrictEqual(
-				fromEnvironment({ EXTESTER_CODE_PATH: '/opt/code', EXTESTER_EDITOR: 'vscode', EXTESTER_CODE_BASE_VERSION: '1.126.0', CODE_PATH: '/elsewhere' }),
+				fromEnvironment({
+					EXTESTER_CODE_PATH: '/opt/code',
+					EXTESTER_EDITOR: 'vscode',
+					EXTESTER_CODE_BASE_VERSION: '1.126.0',
+					EXTESTER_EDITOR_PROFILE: '/opt/profiles.json',
+					CODE_PATH: '/elsewhere',
+				}),
 				{
 					codePath: '/opt/code',
 					editor: 'vscode',
 					baseVersion: '1.126.0',
+					profileFile: '/opt/profiles.json',
 				},
 			);
 			assert.ok(!wantsInstalledEditor({}));
@@ -312,13 +322,15 @@ describe('Installed editors (#2744)', () => {
 				codePath: undefined,
 				editor: 'vscode',
 				baseVersion: undefined,
+				profileFile: undefined,
 			});
 			assert.deepStrictEqual(selectEditorLayer([undefined, { codePath: '', editor: '' }, { codePath: '/env' }]), {
 				codePath: '/env',
 				editor: undefined,
 				baseVersion: undefined,
+				profileFile: undefined,
 			});
-			assert.deepStrictEqual(selectEditorLayer([{}, {}]), { codePath: undefined, editor: undefined, baseVersion: undefined });
+			assert.deepStrictEqual(selectEditorLayer([{}, {}]), { codePath: undefined, editor: undefined, baseVersion: undefined, profileFile: undefined });
 		});
 
 		it('takes the base version from the layer that names the editor', () => {
@@ -326,6 +338,7 @@ describe('Installed editors (#2744)', () => {
 				codePath: '/config',
 				editor: undefined,
 				baseVersion: '1.126.0',
+				profileFile: undefined,
 			});
 			assert.deepStrictEqual(
 				selectEditorLayer([
@@ -336,8 +349,24 @@ describe('Installed editors (#2744)', () => {
 					codePath: '/cli',
 					editor: undefined,
 					baseVersion: undefined,
+					profileFile: undefined,
 				},
 			);
+		});
+
+		it('takes the profile file from the first layer that sets one, apart from the editor', () => {
+			assert.deepStrictEqual(selectEditorLayer([{ codePath: '/cli' }, { profileFile: '/config.json' }, { profileFile: '/env.json', editor: 'x' }]), {
+				codePath: '/cli',
+				editor: undefined,
+				baseVersion: undefined,
+				profileFile: '/config.json',
+			});
+			assert.deepStrictEqual(editorOptions({ editor: 'mine' }, { editorProfile: '/setup.json' }), {
+				codePath: undefined,
+				editor: 'mine',
+				baseVersion: undefined,
+				profileFile: '/setup.json',
+			});
 		});
 
 		it('checks a base version given by the user', () => {
@@ -356,8 +385,18 @@ describe('Installed editors (#2744)', () => {
 				process.env.EXTESTER_CODE_PATH = '/env';
 				process.env.EXTESTER_EDITOR = '';
 				process.env.EXTESTER_CODE_BASE_VERSION = '1.126.0';
-				assert.deepStrictEqual(installedEditorOptions({ editor: 'vscode' }), { codePath: undefined, editor: 'vscode', baseVersion: undefined });
-				assert.deepStrictEqual(installedEditorOptions(undefined, {}), { codePath: '/env', editor: undefined, baseVersion: '1.126.0' });
+				assert.deepStrictEqual(installedEditorOptions({ editor: 'vscode' }), {
+					codePath: undefined,
+					editor: 'vscode',
+					baseVersion: undefined,
+					profileFile: undefined,
+				});
+				assert.deepStrictEqual(installedEditorOptions(undefined, {}), {
+					codePath: '/env',
+					editor: undefined,
+					baseVersion: '1.126.0',
+					profileFile: undefined,
+				});
 			});
 		});
 
@@ -366,21 +405,25 @@ describe('Installed editors (#2744)', () => {
 				codePath: undefined,
 				editor: 'vscode',
 				baseVersion: undefined,
+				profileFile: undefined,
 			});
 			assert.deepStrictEqual(editorOptions({}, { editor: 'vscode' }, { codePath: '/run' }), {
 				codePath: undefined,
 				editor: 'vscode',
 				baseVersion: undefined,
+				profileFile: undefined,
 			});
 			assert.deepStrictEqual(editorOptions({}, {}, { codePath: '/run', codeBaseVersion: '1.126.0' }), {
 				codePath: '/run',
 				editor: undefined,
 				baseVersion: '1.126.0',
+				profileFile: undefined,
 			});
 			assert.deepStrictEqual(editorOptions({ code_path: '/cli', code_base_version: '1.126.0' }, { codePath: '/setup', codeBaseVersion: '1.120.0' }), {
 				codePath: '/cli',
 				editor: undefined,
 				baseVersion: '1.126.0',
+				profileFile: undefined,
 			});
 		});
 
@@ -414,6 +457,7 @@ describe('Installed editors (#2744)', () => {
 				EXTESTER_CODE_PATH: fs.realpathSync(root),
 				EXTESTER_EDITOR: 'vscode',
 				EXTESTER_CODE_BASE_VERSION: '1.149.0',
+				EXTESTER_EDITOR_PROFILE: '',
 			});
 		});
 
@@ -424,6 +468,7 @@ describe('Installed editors (#2744)', () => {
 				EXTESTER_CODE_PATH: fs.realpathSync(root),
 				EXTESTER_EDITOR: '',
 				EXTESTER_CODE_BASE_VERSION: '1.126.0',
+				EXTESTER_EDITOR_PROFILE: '',
 			});
 		});
 
@@ -607,6 +652,7 @@ describe('Installed editors (#2744)', () => {
 			assert.strictEqual(resolved.vscodeVersion, '1.149.0');
 			assert.strictEqual(resolved.codeFolder, fs.realpathSync(root));
 			assert.strictEqual(resolved.editor?.profileId, 'vscode');
+			assert.ok(!('product' in (resolved.editor ?? {})), 'resolve leaves out product.json');
 			assert.strictEqual(resolved.editor?.executablePath, InstalledSource.resolve({ codePath: root }).executablePath());
 		});
 

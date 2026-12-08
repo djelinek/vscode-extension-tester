@@ -19,6 +19,7 @@ import * as path from 'node:path';
 import { expandLocation, findInstallationLayout, getExtensionGallery, InstallationLayout } from '../installation';
 import { BaseEditorProfile } from '../profiles/baseProfile';
 import { createDefaultRegistry, EditorRegistry } from '../registry';
+import { EDITOR_PROFILE_ENV, loadEditorProfiles } from '../userProfiles';
 import { EditorInstallation, EditorProfile, EditorSource, ProductJson, ReleaseQuality, RuntimeComponent } from '../types';
 
 /** Environment variable with the path of an installed editor, the default of `--code_path` */
@@ -39,6 +40,8 @@ export interface InstalledEditorOptions {
 	 * package.json say, for editors that record no VS Code version or only their own.
 	 */
 	baseVersion?: string;
+	/** JSON file of user editor profiles, added to the built-in ones */
+	profileFile?: string;
 }
 
 /**
@@ -54,19 +57,44 @@ export function installedEditorOptions(...layers: (InstalledEditorOptions | unde
 
 /** The options the environment variables set */
 export function fromEnvironment(env: NodeJS.ProcessEnv): InstalledEditorOptions {
-	return { codePath: env[CODE_PATH_ENV], editor: env[CODE_EDITOR_ENV], baseVersion: env[CODE_BASE_VERSION_ENV] };
+	return {
+		codePath: env[CODE_PATH_ENV],
+		editor: env[CODE_EDITOR_ENV],
+		baseVersion: env[CODE_BASE_VERSION_ENV],
+		profileFile: env[EDITOR_PROFILE_ENV],
+	};
 }
 
-/** The first layer that sets a path or an editor, with empty values dropped */
+/**
+ * The first layer that sets a path or an editor, with empty values dropped. The profile file is
+ * taken on its own from the first layer that sets one: it adds profiles, and names no editor.
+ */
 export function selectEditorLayer(layers: (InstalledEditorOptions | undefined)[]): InstalledEditorOptions {
+	const profileFile = layers.map((layer) => layer?.profileFile).find((file) => !!file) || undefined;
 	for (const layer of layers) {
 		const codePath = layer?.codePath || undefined;
 		const editor = layer?.editor || undefined;
 		if (codePath || editor) {
-			return { codePath, editor, baseVersion: layer?.baseVersion || undefined };
+			return { codePath, editor, baseVersion: layer?.baseVersion || undefined, profileFile };
 		}
 	}
-	return { codePath: undefined, editor: undefined, baseVersion: undefined };
+	return { codePath: undefined, editor: undefined, baseVersion: undefined, profileFile };
+}
+
+/** A registry with the profiles of a registry and the user profiles of the options */
+function withUserProfiles(registry: EditorRegistry, options: InstalledEditorOptions): EditorRegistry {
+	if (!options.profileFile) {
+		return registry;
+	}
+	const file = path.resolve(options.profileFile);
+	const extended = new EditorRegistry(registry.list());
+	for (const profile of loadEditorProfiles(file)) {
+		if (extended.find(profile.id)) {
+			throw new Error(`Editor profile '${profile.id}' in ${file} is already defined: pick another id`);
+		}
+		extended.register(profile);
+	}
+	return extended;
 }
 
 /**
@@ -122,7 +150,8 @@ export function resolveInstallation(
 	platform: NodeJS.Platform = process.platform,
 	env: NodeJS.ProcessEnv = process.env,
 ): { installation: EditorInstallation; profile: EditorProfile } {
-	const named = options.editor ? registry.get(options.editor) : undefined;
+	const profiles = withUserProfiles(registry, options);
+	const named = options.editor ? profiles.get(options.editor) : undefined;
 	let layout: InstallationLayout | undefined;
 	if (options.codePath) {
 		const codePath = path.resolve(options.codePath);
@@ -139,7 +168,7 @@ export function resolveInstallation(
 	}
 
 	const product = layout.product;
-	const profile = named ?? registry.detect(product) ?? createGenericProfile(product);
+	const profile = named ?? profiles.detect(product) ?? createGenericProfile(product);
 	const displayName = product.nameLong ?? profile.displayName;
 	if (!layout.executablePath) {
 		throw new Error(`No executable of ${displayName} found in ${layout.root}`);
@@ -175,6 +204,8 @@ export class InstalledSource implements EditorSource {
 	readonly root: string;
 	readonly quality: ReleaseQuality;
 	private warnedIgnoredVersion = false;
+	/** Absolute path of the user profile file the editor was resolved with */
+	private profileFile?: string;
 
 	/**
 	 * @param storage folder for manifests downloaded to look up runtime versions; without one
@@ -195,7 +226,9 @@ export class InstalledSource implements EditorSource {
 		context: { storage?: string; registry?: EditorRegistry; platform?: NodeJS.Platform; env?: NodeJS.ProcessEnv } = {},
 	): InstalledSource {
 		const { installation, profile } = resolveInstallation(options, context.registry, context.platform, context.env);
-		return new InstalledSource(installation, profile, context.storage);
+		const source = new InstalledSource(installation, profile, context.storage);
+		source.profileFile = options.profileFile ? path.resolve(options.profileFile) : undefined;
+		return source;
 	}
 
 	executablePath(): string {
@@ -255,6 +288,7 @@ export class InstalledSource implements EditorSource {
 			[CODE_PATH_ENV]: this.installation.root,
 			[CODE_EDITOR_ENV]: this.profile.id === 'generic' ? '' : this.profile.id,
 			[CODE_BASE_VERSION_ENV]: this.installation.baseVersion,
+			[EDITOR_PROFILE_ENV]: this.profileFile ?? '',
 		};
 	}
 

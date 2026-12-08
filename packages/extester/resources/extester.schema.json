@@ -48,13 +48,18 @@
         "editor": {
           "type": "string",
           "description": "Id of the editor profile: finds the editor in its default install location, or describes the one at codePath. Defaults to $EXTESTER_EDITOR when nothing else names an editor.",
-          "examples": ["vscode"]
+          "examples": ["vscode", "vscodium", "bob"]
         },
         "codeBaseVersion": {
           "type": "string",
           "pattern": "^\\d+\\.\\d+\\.\\d+$",
           "description": "VS Code version the installed editor is built on, for editors whose product.json does not name it. Wins over what the editor says. Goes with codePath or editor of the same section.",
           "examples": ["1.126.0"]
+        },
+        "editorProfile": {
+          "type": "string",
+          "description": "JSON file of editor profiles to add to the built-in ones, for editors ExTester has no profile for. Relative to the config file. Defaults to $EXTESTER_EDITOR_PROFILE.",
+          "examples": ["./editor-profiles.json"]
         },
         "extensionsDir": {
           "type": "string",
@@ -289,13 +294,18 @@
         "editor": {
           "type": "string",
           "description": "Id of the editor profile: finds the editor in its default install location, or describes the one at codePath. Defaults to $EXTESTER_EDITOR when nothing else names an editor.",
-          "examples": ["vscode"]
+          "examples": ["vscode", "vscodium", "bob"]
         },
         "codeBaseVersion": {
           "type": "string",
           "pattern": "^\\d+\\.\\d+\\.\\d+$",
           "description": "VS Code version the installed editor is built on, for editors whose product.json does not name it. Wins over what the editor says. Goes with codePath or editor of the same section.",
           "examples": ["1.126.0"]
+        },
+        "editorProfile": {
+          "type": "string",
+          "description": "JSON file of editor profiles to add to the built-in ones, for editors ExTester has no profile for. Relative to the config file. Defaults to $EXTESTER_EDITOR_PROFILE.",
+          "examples": ["./editor-profiles.json"]
         },
         "extensionsDir": {
           "type": "string",

@@ -43,10 +43,12 @@ export interface ExTesterSetupConfig {
 	noCache?: boolean;
 	/** Path to an installed VS Code or editor built on it (macOS `.app` bundle, install folder, or its executable) to test in instead of downloading VS Code. Defaults to `$EXTESTER_CODE_PATH` when neither `codePath` nor `editor` is set anywhere else. */
 	codePath?: string;
-	/** Editor profile id (`vscode`): find the editor in its default install location, or describe the one at `codePath` with this profile. Defaults to `$EXTESTER_EDITOR` when neither `codePath` nor `editor` is set anywhere else. */
+	/** Editor profile id (`vscode`, `vscodium`, `bob`, or one from `editorProfile`): find the editor in its default install location, or describe the one at `codePath` with this profile. Defaults to `$EXTESTER_EDITOR` when neither `codePath` nor `editor` is set anywhere else. */
 	editor?: string;
 	/** VS Code version (`x.y.z`) the installed editor is built on, for editors whose product.json does not name it. Wins over what the editor says. Goes with the `codePath` or `editor` of the same section, or `$EXTESTER_CODE_BASE_VERSION` with the environment variables. */
 	codeBaseVersion?: string;
+	/** JSON file of editor profiles to add to the built-in ones, for editors ExTester has no profile for. Defaults to `$EXTESTER_EDITOR_PROFILE`. */
+	editorProfile?: string;
 }
 
 /**
@@ -90,10 +92,12 @@ export interface ExTesterRunConfig {
 	hiddenWindow?: boolean;
 	/** Path to an installed VS Code or editor built on it (macOS `.app` bundle, install folder, or its executable) to test in instead of downloading VS Code. Defaults to `$EXTESTER_CODE_PATH` when neither `codePath` nor `editor` is set anywhere else. */
 	codePath?: string;
-	/** Editor profile id (`vscode`): find the editor in its default install location, or describe the one at `codePath` with this profile. Defaults to `$EXTESTER_EDITOR` when neither `codePath` nor `editor` is set anywhere else. */
+	/** Editor profile id (`vscode`, `vscodium`, `bob`, or one from `editorProfile`): find the editor in its default install location, or describe the one at `codePath` with this profile. Defaults to `$EXTESTER_EDITOR` when neither `codePath` nor `editor` is set anywhere else. */
 	editor?: string;
 	/** VS Code version (`x.y.z`) the installed editor is built on, for editors whose product.json does not name it. Wins over what the editor says. Goes with the `codePath` or `editor` of the same section, or `$EXTESTER_CODE_BASE_VERSION` with the environment variables. */
 	codeBaseVersion?: string;
+	/** JSON file of editor profiles to add to the built-in ones, for editors ExTester has no profile for. Defaults to `$EXTESTER_EDITOR_PROFILE`. */
+	editorProfile?: string;
 }
 
 /**
@@ -157,10 +161,20 @@ export interface ExTesterConfig {
 }
 
 /** Path-valued keys in ExTesterSetupConfig that must be resolved relative to the config file. */
-const SETUP_PATH_KEYS: (keyof ExTesterSetupConfig)[] = ['storage', 'extensionsDir', 'settings'];
+const SETUP_PATH_KEYS: (keyof ExTesterSetupConfig)[] = ['storage', 'extensionsDir', 'settings', 'codePath', 'editorProfile'];
 
 /** Path-valued keys in ExTesterRunConfig that must be resolved relative to the config file. */
-const RUN_PATH_KEYS: (keyof ExTesterRunConfig)[] = ['storage', 'extensionsDir', 'settings', 'keybindings', 'snippets', 'mochaConfig', 'customPageObjects'];
+const RUN_PATH_KEYS: (keyof ExTesterRunConfig)[] = [
+	'storage',
+	'extensionsDir',
+	'settings',
+	'keybindings',
+	'snippets',
+	'mochaConfig',
+	'customPageObjects',
+	'codePath',
+	'editorProfile',
+];
 
 /** Path-valued array keys in ExTesterRunConfig whose entries are plain paths (not glob patterns). */
 const RUN_PATH_ARRAY_KEYS: (keyof ExTesterRunConfig)[] = ['resources'];
