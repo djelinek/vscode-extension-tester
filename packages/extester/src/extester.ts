@@ -129,8 +129,18 @@ export interface ResolvedSetup {
 	codeFolder: string;
 	/** Absolute path ChromeDriver is unpacked to */
 	chromeDriverFolder: string;
-	/** The installed editor tests run in, with `--code_path` or `--editor`; `codeFolder` is then its installation */
-	editor?: EditorInstallation;
+	/**
+	 * The installed editor tests run in, with `--code_path` or `--editor`; `codeFolder` is then its
+	 * installation. Without its product.json, which can be tens of KB.
+	 */
+	editor?: Omit<EditorInstallation, 'product'>;
+}
+
+/** An installation without its product.json */
+function withoutProduct(installation: EditorInstallation): Omit<EditorInstallation, 'product'> {
+	const copy: Partial<EditorInstallation> = { ...installation };
+	delete copy.product;
+	return copy as Omit<EditorInstallation, 'product'>;
 }
 
 /**
@@ -185,7 +195,7 @@ export class ExTester {
 			storage: this.code.getStorageFolder(),
 			codeFolder: this.code.getCodeFolder(),
 			chromeDriverFolder: this.chrome.getChromeDriverFolder(),
-			...(installed ? { editor: installed } : {}),
+			...(installed ? { editor: withoutProduct(installed) } : {}),
 		};
 	}
 

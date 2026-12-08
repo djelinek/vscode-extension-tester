@@ -15,7 +15,9 @@
  * limitations under the License.
  */
 
+import { BOB_PROFILE } from './profiles/bob';
 import { VSCODE_PROFILE } from './profiles/vscode';
+import { VSCODIUM_PROFILE } from './profiles/vscodium';
 import { EditorProfile, ProductJson } from './types';
 
 /**
@@ -77,5 +79,5 @@ export class EditorRegistry {
 
 /** A registry holding the built-in profiles */
 export function createDefaultRegistry(): EditorRegistry {
-	return new EditorRegistry([VSCODE_PROFILE]);
+	return new EditorRegistry([VSCODE_PROFILE, VSCODIUM_PROFILE, BOB_PROFILE]);
 }
