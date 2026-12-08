@@ -42,9 +42,9 @@ import { SKIP_FIRST_RUN_ARGS, launchArguments, userSettings } from '../launch/la
 describe('EditorRegistry', () => {
 	const other = new BaseEditorProfile({ id: 'other', displayName: 'Other Editor', applicationNames: ['other'] });
 
-	it('holds the VS Code profile by default', () => {
+	it('holds the built-in profiles by default', () => {
 		const registry = createDefaultRegistry();
-		assert.deepStrictEqual(registry.ids(), ['vscode']);
+		assert.deepStrictEqual(registry.ids(), ['vscode', 'vscodium', 'bob']);
 		assert.strictEqual(registry.get('vscode'), VSCODE_PROFILE);
 	});
 

@@ -29,6 +29,8 @@
  * Nothing outside this folder needs to know which editor it is working with.
  */
 
+import type { WebDriver } from 'selenium-webdriver';
+
 /** Release stream of an editor */
 export enum ReleaseQuality {
 	Stable = 'stable',
@@ -107,6 +109,21 @@ export interface EditorDistribution {
 	componentVersion?(component: RuntimeComponent, version: VersionRequest, storage: string): Promise<string | undefined>;
 }
 
+/** What a profile gets before the editor starts */
+export interface LaunchContext {
+	/** The fresh user data dir the editor starts with (`<storage>/settings`), already holding `User/settings.json` */
+	userDataDir: string;
+	/** VS Code version the editor is built on */
+	baseVersion: string;
+}
+
+/** What a profile gets once the workbench is ready */
+export interface WorkbenchContext {
+	driver: WebDriver;
+	/** VS Code version the editor is built on */
+	baseVersion: string;
+}
+
 /**
  * What ExTester knows about one editor. A profile has no state: implement it once per editor,
  * usually by extending {@link BaseEditorProfile}, and register it in an {@link EditorRegistry}.
@@ -128,6 +145,16 @@ export interface EditorProfile {
 	settings(baseVersion: string): Record<string, unknown>;
 	/** Arguments added to every launch */
 	launchArgs(baseVersion: string): string[];
+	/**
+	 * Prepare the fresh user data dir before each launch, e.g. mark a first-run screen as seen.
+	 * Runs after ExTester wrote its settings.
+	 */
+	beforeLaunch?(context: LaunchContext): void | Promise<void>;
+	/**
+	 * Run once the workbench of a new window is ready, before any test, e.g. to close a first-run
+	 * screen that {@link beforeLaunch} could not prevent. Must leave the workbench as a test expects it.
+	 */
+	afterWorkbenchReady?(context: WorkbenchContext): Promise<void>;
 }
 
 /**

@@ -99,6 +99,8 @@ export class VSBrowser {
 	private appendLogs = false;
 	/** what the window has open, as far as ExTester opened it, so a hidden window reload can open it again */
 	private opened: OpenedResources = { workspace: [], files: [] };
+	/** set at each launch: the profile's afterWorkbenchReady hook runs the next time the workbench is ready */
+	private workbenchReadyHookPending = false;
 	/** the size last requested with setSize, so a hidden window restart can restore it */
 	private requestedSize: WindowSize | undefined;
 	/** the window size before maximize(), for restore() */
@@ -234,6 +236,8 @@ export class VSBrowser {
 			fs.writeJSONSync(languagePacksPath, languagePacks);
 			console.log(`Restored languagepacks.json to ${languagePacksPath}`);
 		}
+
+		await this.profile.beforeLaunch?.({ userDataDir: settingsDir, baseVersion: this.codeVersion });
 	}
 
 	/**
@@ -262,6 +266,7 @@ export class VSBrowser {
 			console.log('\x1b[33m%s\x1b[0m', 'Launching VS Code with a hidden window (--hidden-window, experimental)');
 		}
 
+		this.workbenchReadyHookPending = true;
 		const args = launchArguments({
 			storagePath: this.storagePath,
 			profile: this.profile,
@@ -503,6 +508,11 @@ export class VSBrowser {
 			timeout,
 			`Workbench was not loaded properly after ${timeout} ms.`,
 		);
+
+		if (this.workbenchReadyHookPending) {
+			this.workbenchReadyHookPending = false;
+			await this.profile.afterWorkbenchReady?.({ driver: this._driver, baseVersion: this.codeVersion });
+		}
 
 		if (waitForFn) {
 			await waitForFn();

@@ -19,8 +19,12 @@ export * from './types';
 export { InstallationLayout, parseBaseVersion, getExtensionGallery, expandLocation, readInstallationLayout, findInstallationLayout } from './installation';
 export { EditorCli, EditorCliTarget, EditorCliOptions, cliEnvironment } from './editorCli';
 export { VSCodeDistribution, vscodeDownloadPlatform, vscodeLinuxArch } from './distributions/vscodeDistribution';
-export { BaseEditorProfile, EditorProfileDefinition } from './profiles/baseProfile';
+export { BaseEditorProfile, EditorProfileDefinition, StartupScreen, closeStartupScreen } from './profiles/baseProfile';
 export { VSCODE_PROFILE } from './profiles/vscode';
+export { VSCodiumProfile, VSCODIUM_PROFILE } from './profiles/vscodium';
+export { BOB_PROFILE } from './profiles/bob';
+export { applicationStoragePath, seedApplicationStorage } from './applicationStorage';
+export { loadEditorProfiles, parseEditorProfiles, EDITOR_PROFILE_ENV } from './userProfiles';
 export { EditorRegistry, createDefaultRegistry } from './registry';
 export { DownloadSource, resolveMacExecutable } from './sources/downloadSource';
 export {
