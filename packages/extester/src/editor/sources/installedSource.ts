@@ -82,7 +82,7 @@ export function selectEditorLayer(layers: (InstalledEditorOptions | undefined)[]
 }
 
 /** A registry with the profiles of a registry and the user profiles of the options */
-function withUserProfiles(registry: EditorRegistry, options: InstalledEditorOptions): EditorRegistry {
+export function withUserProfiles(registry: EditorRegistry, options: InstalledEditorOptions): EditorRegistry {
 	if (!options.profileFile) {
 		return registry;
 	}
@@ -126,16 +126,29 @@ export function createGenericProfile(product: ProductJson): EditorProfile {
 	});
 }
 
-/** The layout of an installation in one of the profile's default install locations */
-function findInProfileLocations(profile: EditorProfile, platform: NodeJS.Platform, env: NodeJS.ProcessEnv): InstallationLayout {
-	const locations = profile.installLocations(platform);
-	for (const location of locations) {
+/** The layout of an installation in one of the profile's default install locations, undefined when there is none */
+export function locateInstallation(
+	profile: EditorProfile,
+	platform: NodeJS.Platform = process.platform,
+	env: NodeJS.ProcessEnv = process.env,
+): InstallationLayout | undefined {
+	for (const location of profile.installLocations(platform)) {
 		const expanded = expandLocation(location, env);
 		const layout = expanded ? findInstallationLayout(expanded, platform) : undefined;
 		if (layout) {
 			return layout;
 		}
 	}
+	return undefined;
+}
+
+/** The layout of an installation in one of the profile's default install locations */
+function findInProfileLocations(profile: EditorProfile, platform: NodeJS.Platform, env: NodeJS.ProcessEnv): InstallationLayout {
+	const layout = locateInstallation(profile, platform, env);
+	if (layout) {
+		return layout;
+	}
+	const locations = profile.installLocations(platform);
 	const tried = locations.length > 0 ? ` (${locations.join(', ')})` : '';
 	throw new Error(`${profile.displayName} was not found in its default install locations${tried}. Set --code_path to where it is installed.`);
 }
@@ -223,11 +236,13 @@ export class InstalledSource implements EditorSource {
 	/** Find an installed editor by options */
 	static resolve(
 		options: InstalledEditorOptions,
-		context: { storage?: string; registry?: EditorRegistry; platform?: NodeJS.Platform; env?: NodeJS.ProcessEnv } = {},
+		context: { storage?: string; registry?: EditorRegistry; platform?: NodeJS.Platform; env?: NodeJS.ProcessEnv; profileFile?: string } = {},
 	): InstalledSource {
 		const { installation, profile } = resolveInstallation(options, context.registry, context.platform, context.env);
 		const source = new InstalledSource(installation, profile, context.storage);
-		source.profileFile = options.profileFile ? path.resolve(options.profileFile) : undefined;
+		// the file the profiles came from, also when the registry was extended with it already
+		const profileFile = options.profileFile ?? context.profileFile;
+		source.profileFile = profileFile ? path.resolve(profileFile) : undefined;
 		return source;
 	}
 

@@ -107,6 +107,11 @@ export interface EditorDistribution {
 	download(version: VersionRequest, storage: string, noCache: boolean): Promise<void>;
 	/** Version of a bundled runtime component, looked up without the binary (e.g. in a manifest) */
 	componentVersion?(component: RuntimeComponent, version: VersionRequest, storage: string): Promise<string | undefined>;
+	/**
+	 * The version (as {@link versions} lists it) of the copy in {@link installFolder}, read from its
+	 * files; undefined when it is not there. Without it, the editor's CLI is asked.
+	 */
+	installedVersion?(root: string, platform: NodeJS.Platform): string | undefined;
 }
 
 /** What a profile gets before the editor starts */

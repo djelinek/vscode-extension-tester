@@ -484,7 +484,7 @@ describe('Installed editors (#2744)', () => {
 			assert.strictEqual(await source.resolveVersion('1.148.0'), '1.148.0');
 			await assert.rejects(source.resolveVersion('1.1.0'), /Version 1\.1\.0 is not available in stable stream/);
 			assert.strictEqual(source.installedEditor(), undefined);
-			assert.strictEqual(source.defaultExtensionsDir(), undefined);
+			assert.strictEqual(source.defaultExtensionsDir(tmp), undefined);
 		});
 
 		it('a download source checks versions with the list it is given', async () => {

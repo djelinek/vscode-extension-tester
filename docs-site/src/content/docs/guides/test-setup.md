@@ -66,7 +66,7 @@ Options:
   -n, --no_cache                # Disable caching of VS Code download (default: false)
   --config <path>               # Path to extester.config.json configuration file
   --code_path <path>            # Test in an installed editor instead of downloading VS Code. See the Testing in an Installed Editor guide.
-  --editor <id>                 # Test in an installed editor found in its default install location (vscode, vscodium, bob)
+  --editor <id>                 # Test in an editor found in its default install location, downloaded when it is not installed and can be (vscode, vscodium, bob)
   --code_base_version <version> # VS Code version the installed editor is built on, for editors whose product.json does not name it
   --editor_profile <file>       # JSON file of editor profiles to add to the built-in ones
   -h, --help                    # output usage information
@@ -88,7 +88,7 @@ Options:
   -n, --no_cache                # Disable caching of ChromeDriver download (default: false)
   --config <path>               # Path to extester.config.json configuration file
   --code_path <path>            # Test in an installed editor instead of downloading VS Code. See the Testing in an Installed Editor guide.
-  --editor <id>                 # Test in an installed editor found in its default install location (vscode, vscodium, bob)
+  --editor <id>                 # Test in an editor found in its default install location, downloaded when it is not installed and can be (vscode, vscodium, bob)
   --code_base_version <version> # VS Code version the installed editor is built on, for editors whose product.json does not name it
   --editor_profile <file>       # JSON file of editor profiles to add to the built-in ones
   -h, --help                    # display help for command
@@ -112,7 +112,7 @@ Options:
   -i, --install_dependencies                   # Automatically install extensions your extension depends on (default: false)
   --config <path>                              # Path to extester.config.json configuration file
   --code_path <path>                           # Test in an installed editor instead of downloading VS Code. See the Testing in an Installed Editor guide.
-  --editor <id>                                # Test in an installed editor found in its default install location (vscode, vscodium, bob)
+  --editor <id>                                # Test in an editor found in its default install location, downloaded when it is not installed and can be (vscode, vscodium, bob)
   --code_base_version <version>                # VS Code version the installed editor is built on, for editors whose product.json does not name it
   --editor_profile <file>                      # JSON file of editor profiles to add to the built-in ones
   -h, --help                                   # display help for command
@@ -135,7 +135,7 @@ Options:
   -p, --pre_release                            # Installs the pre-release version of the extension
   --config <path>                              # Path to extester.config.json configuration file
   --code_path <path>                           # Test in an installed editor instead of downloading VS Code. See the Testing in an Installed Editor guide.
-  --editor <id>                                # Test in an installed editor found in its default install location (vscode, vscodium, bob)
+  --editor <id>                                # Test in an editor found in its default install location, downloaded when it is not installed and can be (vscode, vscodium, bob)
   --code_base_version <version>                # VS Code version the installed editor is built on, for editors whose product.json does not name it
   --editor_profile <file>                      # JSON file of editor profiles to add to the built-in ones
   -h, --help                                   # display help for command
@@ -161,7 +161,7 @@ Options:
   -n, --no_cache                               # Disable caching of VS Code and ChromeDriver downloads (default: false)
   --config <path>                              # Path to extester.config.json configuration file
   --code_path <path>                           # Test in an installed editor instead of downloading VS Code. See the Testing in an Installed Editor guide.
-  --editor <id>                                # Test in an installed editor found in its default install location (vscode, vscodium, bob)
+  --editor <id>                                # Test in an editor found in its default install location, downloaded when it is not installed and can be (vscode, vscodium, bob)
   --code_base_version <version>                # VS Code version the installed editor is built on, for editors whose product.json does not name it
   --editor_profile <file>                      # JSON file of editor profiles to add to the built-in ones
   -h, --help                                   # display help for command
@@ -195,7 +195,7 @@ Options:
   -p, --custom_page_objects <path>             # Path to a JavaScript or TypeScript locator contribution file for custom page objects
   --config <path>                              # Path to extester.config.json configuration file
   --code_path <path>                           # Test in an installed editor instead of downloading VS Code. See the Testing in an Installed Editor guide.
-  --editor <id>                                # Test in an installed editor found in its default install location (vscode, vscodium, bob)
+  --editor <id>                                # Test in an editor found in its default install location, downloaded when it is not installed and can be (vscode, vscodium, bob)
   --code_base_version <version>                # VS Code version the installed editor is built on, for editors whose product.json does not name it
   --editor_profile <file>                      # JSON file of editor profiles to add to the built-in ones
   -h, --help                                   # display help for command
@@ -232,7 +232,7 @@ Options:
   -p, --custom_page_objects <path>             # Path to a JavaScript or TypeScript locator contribution file for custom page objects
   --config <path>                              # Path to extester.config.json configuration file
   --code_path <path>                           # Test in an installed editor instead of downloading VS Code. See the Testing in an Installed Editor guide.
-  --editor <id>                                # Test in an installed editor found in its default install location (vscode, vscodium, bob)
+  --editor <id>                                # Test in an editor found in its default install location, downloaded when it is not installed and can be (vscode, vscodium, bob)
   --code_base_version <version>                # VS Code version the installed editor is built on, for editors whose product.json does not name it
   --editor_profile <file>                      # JSON file of editor profiles to add to the built-in ones
   -h, --help                                   # display help for command
@@ -251,7 +251,7 @@ Options:
   -t, --type <type>              # Type of VS Code release (stable/insider)
   --config <path>                # Path to extester.config.json configuration file
   --code_path <path>             # Test in an installed editor instead of downloading VS Code. See the Testing in an Installed Editor guide.
-  --editor <id>                  # Test in an installed editor found in its default install location (vscode, vscodium, bob)
+  --editor <id>                  # Test in an editor found in its default install location, downloaded when it is not installed and can be (vscode, vscodium, bob)
   --code_base_version <version>  # VS Code version the installed editor is built on, for editors whose product.json does not name it
   --editor_profile <file>        # JSON file of editor profiles to add to the built-in ones
   --default_version <version>    # Stable version to use when neither --code_version, CODE_VERSION nor the config sets one, instead of `latest`
