@@ -18,6 +18,8 @@
 import * as fs from 'fs-extra';
 import * as path from 'node:path';
 import { EditorCli } from '../editorCli';
+import { readInstallationLayout } from '../installation';
+import { CODE_EDITOR_ENV } from './installedSource';
 import { userDataDir } from '../../launch/launchConfiguration';
 import { EditorDistribution, EditorProfile, EditorSource, ReleaseQuality, RuntimeComponent, VersionRequest } from '../types';
 
@@ -87,20 +89,25 @@ export class DownloadSource implements EditorSource {
 
 	private readonly platform: NodeJS.Platform;
 	private readonly listVersions: () => Promise<string[]>;
+	private readonly isolated: boolean;
 
 	/**
 	 * @param options.platform platform of the layout, defaults to the current one
 	 * @param options.versions lists the stream's versions for the checks, defaults to {@link versions};
 	 * CodeUtil routes it through CodeUtil.getVSCodeVersions so that overriding that method still works
+	 * @param options.isolated the download was asked for with `--editor`: it gets the private
+	 * extensions folder of an installed editor, and the rest of the run finds it through
+	 * EXTESTER_EDITOR. ExTester's default VS Code download keeps the editor's own defaults.
 	 */
 	constructor(
 		readonly profile: EditorProfile,
 		private readonly storage: string,
 		readonly quality: ReleaseQuality,
-		options: { platform?: NodeJS.Platform; versions?: () => Promise<string[]> } = {},
+		options: { platform?: NodeJS.Platform; versions?: () => Promise<string[]>; isolated?: boolean } = {},
 	) {
 		this.platform = options.platform ?? process.platform;
 		this.listVersions = options.versions ?? (async () => await this.versions());
+		this.isolated = options.isolated ?? false;
 		const platform = this.platform;
 		if (!profile.distribution) {
 			throw new Error(`${profile.displayName} cannot be downloaded: set the path of an installed copy`);
@@ -127,7 +134,8 @@ export class DownloadSource implements EditorSource {
 
 	/**
 	 * On macOS the executable is resolved once the bundle exists on disk, see
-	 * resolveMacExecutable(). Elsewhere it is fixed.
+	 * resolveMacExecutable(). Elsewhere it is fixed, unless the editor names its executable
+	 * otherwise (e.g. `codium`): then it is read from the editor's product.json.
 	 */
 	executablePath(): string {
 		if (this.platform === 'darwin' && !this.executableResolved) {
@@ -137,6 +145,13 @@ export class DownloadSource implements EditorSource {
 				this.executableResolved = true;
 			}
 			// not downloaded yet: keep the default and retry next call
+		}
+		if (!this.executableResolved && !fs.existsSync(this.executable)) {
+			const layout = readInstallationLayout(this.root, this.platform);
+			if (layout?.executablePath) {
+				this.executable = layout.executablePath;
+				this.executableResolved = true;
+			}
 		}
 		return this.executable;
 	}
@@ -179,22 +194,32 @@ export class DownloadSource implements EditorSource {
 		if (this.quality === ReleaseQuality.Stable && resolved !== latest) {
 			console.log(
 				'\x1b[33m%s\x1b[0m',
-				`\n\nWARNING: You are using the outdated VS Code version '${resolved}'. The latest stable version is '${latest}'.\n\n`,
+				`\n\nWARNING: You are using the outdated ${this.subject} version '${resolved}'. The latest stable version is '${latest}'.\n\n`,
 			);
 		}
 
-		console.log(`Downloading VS Code: ${resolved} / ${this.quality}`);
+		console.log(`Downloading ${this.subject}: ${resolved} / ${this.quality}`);
 		if (noCache || !fs.existsSync(this.executablePath()) || this.currentVersion() !== resolved) {
 			await this.distribution.download({ requested, resolved, quality: this.quality }, this.storage, noCache);
 			// the download replaces the folder: find the executable and the CLI again
 			this.executableResolved = false;
 			this.cliResolved = false;
 		} else {
-			console.log('VS Code exists in local cache, skipping download');
+			console.log(`${this.subject} exists in local cache, skipping download`);
 		}
 	}
 
+	/** Name for logs: `VS Code` for VS Code, as before, the profile's name otherwise */
+	private get subject(): string {
+		return this.isolated ? this.profile.displayName : 'VS Code';
+	}
+
+	/** The distribution reads the version when it can; VS Code's own CLI tells it otherwise */
 	currentVersion(): string {
+		const installed = this.distribution.installedVersion?.(this.root, this.platform);
+		if (installed) {
+			return installed;
+		}
 		return new EditorCli({ executablePath: this.executablePath(), cliPath: this.cliPath() }, { userDataDir: userDataDir(this.storage) }).version();
 	}
 
@@ -202,12 +227,12 @@ export class DownloadSource implements EditorSource {
 		return await this.distribution.componentVersion?.(component, version, this.storage);
 	}
 
-	defaultExtensionsDir(): string | undefined {
-		return undefined;
+	defaultExtensionsDir(storage: string): string | undefined {
+		return this.isolated ? path.join(storage, 'extensions') : undefined;
 	}
 
 	runEnvironment(): Record<string, string> {
-		return {};
+		return this.isolated ? { [CODE_EDITOR_ENV]: this.profile.id } : {};
 	}
 
 	installedEditor(): undefined {

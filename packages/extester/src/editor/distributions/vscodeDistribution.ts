@@ -16,6 +16,7 @@
  */
 
 import * as childProcess from 'node:child_process';
+import * as crypto from 'node:crypto';
 import * as fs from 'fs-extra';
 import * as path from 'node:path';
 import { Download } from '../../util/download';
@@ -121,6 +122,84 @@ function removeQuarantine(folder: string): void {
 	}
 }
 
+/** What {@link downloadArchive} downloads, and where it goes */
+export interface ArchiveDownload {
+	/** Name for logs, e.g. `VS Code` */
+	label: string;
+	url: string;
+	/** Where the archive is cached */
+	archive: string;
+	/** The folder the archive's single top folder (or its whole content) is moved to */
+	installFolder: string;
+	platform: NodeJS.Platform;
+	/** Download even when the archive is cached, and remove it after unpacking */
+	noCache: boolean;
+	/** The archive's SHA-256, when the publisher tells it: a mismatch fails the download */
+	sha256?: string;
+}
+
+/** The SHA-256 of a file, hex */
+function sha256Of(file: string): string {
+	return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+}
+
+/**
+ * Download an editor archive (or take the cached one), check it, and unpack it into its install
+ * folder, replacing what was there.
+ */
+export async function downloadArchive(download: ArchiveDownload): Promise<void> {
+	const { label, url, archive, installFolder, noCache } = download;
+	const storage = path.dirname(archive);
+	const fileName = path.basename(archive);
+	fs.mkdirpSync(storage);
+
+	if (!noCache && fs.existsSync(archive)) {
+		console.log(`${label} archive ${fileName} already exists in storage folder, skipping download`);
+	} else {
+		console.log(`Downloading ${label} from: ${url}`);
+		await Download.getFile(url, archive, true);
+		console.log(`Downloaded ${label} into ${archive}`);
+	}
+
+	// A corrupted archive (truncated download, stale cache entry) produces a broken
+	// install that fails much later in confusing ways ("installation appears
+	// to be corrupt", extension host not starting). Verify the archive up front and
+	// re-download once before unpacking.
+	const valid = () => verifyArchiveIntegrity(archive) && (!download.sha256 || sha256Of(archive) === download.sha256.toLowerCase());
+	if (!valid()) {
+		console.warn(`${label} archive ${fileName} is corrupted, re-downloading...`);
+		await fs.remove(archive);
+		await Download.getFile(url, archive, true);
+		if (!valid()) {
+			throw new Error(`Downloaded ${label} archive is corrupted: ${archive}`);
+		}
+	}
+
+	const tempPrefix = path.join(storage, 'vscode-temp-');
+	console.log(`Unpacking ${label} into ${storage}`);
+	const target = await fs.mkdtemp(tempPrefix);
+
+	try {
+		await Unpack.unpack(archive, target);
+		let rootDir = target;
+		const files = await fs.readdir(target);
+		if (files.length === 1) {
+			rootDir = path.join(target, files[0]);
+		}
+		await fs.move(rootDir, installFolder, { overwrite: true });
+		if (download.platform === 'darwin') {
+			removeQuarantine(installFolder);
+		}
+		console.log('Success!');
+		if (noCache) {
+			await fs.remove(archive);
+			console.log('Removed downloaded archive as --no_cache is active');
+		}
+	} finally {
+		await fs.remove(target);
+	}
+}
+
 /** Downloads Microsoft's VS Code from its update service */
 export class VSCodeDistribution implements EditorDistribution {
 	constructor(
@@ -151,60 +230,18 @@ export class VSCodeDistribution implements EditorDistribution {
 	 */
 	async download(version: VersionRequest, storage: string, noCache: boolean): Promise<void> {
 		const { quality } = version;
-		fs.mkdirpSync(storage);
-		const codeFolder = this.installFolder(storage, quality);
-
 		const url = ['https://update.code.visualstudio.com', version.requested, this.downloadPlatform, quality].join('/');
-		const isTarGz = this.downloadPlatform.includes('linux');
-		const fileExtension = isTarGz ? 'tar.gz' : 'zip';
+		const fileExtension = this.downloadPlatform.includes('linux') ? 'tar.gz' : 'zip';
 		const versionPart = quality === ReleaseQuality.Stable ? `-${quality}` : '';
 		const fileName = noCache ? `${quality}.${fileExtension}` : `${version.resolved}${versionPart}.${fileExtension}`;
-		const zipPath = path.join(storage, fileName);
-
-		if (!noCache && fs.existsSync(zipPath)) {
-			console.log(`VS Code archive ${fileName} already exists in storage folder, skipping download`);
-		} else {
-			console.log(`Downloading VS Code from: ${url}`);
-			await Download.getFile(url, zipPath, true);
-			console.log(`Downloaded VS Code into ${zipPath}`);
-		}
-
-		// A corrupted archive (truncated download, stale cache entry) produces a broken
-		// VS Code install that fails much later in confusing ways ("installation appears
-		// to be corrupt", extension host not starting). Verify the archive up front and
-		// re-download once before unpacking.
-		if (!verifyArchiveIntegrity(zipPath)) {
-			console.warn(`VS Code archive ${fileName} is corrupted, re-downloading...`);
-			await fs.remove(zipPath);
-			await Download.getFile(url, zipPath, true);
-			if (!verifyArchiveIntegrity(zipPath)) {
-				throw new Error(`Downloaded VS Code archive is corrupted: ${zipPath}`);
-			}
-		}
-
-		const tempPrefix = path.join(storage, 'vscode-temp-');
-		console.log(`Unpacking VS Code into ${storage}`);
-		const target = await fs.mkdtemp(tempPrefix);
-
-		try {
-			await Unpack.unpack(zipPath, target);
-			let rootDir = target;
-			const files = await fs.readdir(target);
-			if (files.length === 1) {
-				rootDir = path.join(target, files[0]);
-			}
-			await fs.move(rootDir, codeFolder, { overwrite: true });
-			if (this.platform === 'darwin') {
-				removeQuarantine(codeFolder);
-			}
-			console.log('Success!');
-			if (noCache) {
-				await fs.remove(zipPath);
-				console.log('Removed downloaded archive as --no_cache is active');
-			}
-		} finally {
-			await fs.remove(target);
-		}
+		await downloadArchive({
+			label: 'VS Code',
+			url,
+			archive: path.join(storage, fileName),
+			installFolder: this.installFolder(storage, quality),
+			platform: this.platform,
+			noCache,
+		});
 	}
 
 	/** Read a component version from cgmanifest.json of the version's release branch */

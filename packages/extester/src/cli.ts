@@ -36,7 +36,10 @@ function codePathOption(): Option {
 
 /** `--editor`: test in an editor found in its profile's default install locations */
 function editorOption(): Option {
-	return new Option('--editor <id>', `Test in an installed editor found in its default install location (${createDefaultRegistry().ids().join(', ')})`);
+	return new Option(
+		'--editor <id>',
+		`Test in an editor found in its default install location, downloaded when it is not installed and can be (${createDefaultRegistry().ids().join(', ')})`,
+	);
 }
 
 /** `--code_base_version`: the VS Code version an installed editor is built on */

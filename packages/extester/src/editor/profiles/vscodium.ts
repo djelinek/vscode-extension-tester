@@ -15,18 +15,20 @@
  * limitations under the License.
  */
 
+import { VSCodiumDistribution, vscodiumBaseVersion } from '../distributions/vscodiumDistribution';
 import { EditorProfile, ProductJson } from '../types';
 import { BaseEditorProfile } from './baseProfile';
 
 /**
- * VSCodium (https://vscodium.com), stable and insider. It has to be installed: ExTester does not
- * download it. Its extensions come from Open VSX.
+ * VSCodium (https://vscodium.com), stable and insider. ExTester downloads it with `--editor
+ * vscodium` when it is not installed. Its extensions come from Open VSX.
  */
 export class VSCodiumProfile extends BaseEditorProfile {
 	constructor() {
 		super({
 			id: 'vscodium',
 			displayName: 'VSCodium',
+			distribution: new VSCodiumDistribution(),
 			applicationNames: ['codium', 'codium-insiders'],
 			installLocations: {
 				darwin: ['/Applications/VSCodium.app', '~/Applications/VSCodium.app', '/Applications/VSCodium - Insiders.app'],
@@ -41,11 +43,7 @@ export class VSCodiumProfile extends BaseEditorProfile {
 	 * `1.126.04524` is VS Code 1.126.0.
 	 */
 	baseVersion(product: ProductJson, packageVersion: string | undefined): string | undefined {
-		const build = /^(\d+)\.(\d+)\.(\d+)(\d{4})(?:$|[-+])/.exec(product.vscodeVersion ? '' : (product.version ?? ''));
-		if (build) {
-			return `${build[1]}.${build[2]}.${Number(build[3])}`;
-		}
-		return super.baseVersion(product, packageVersion);
+		return (product.vscodeVersion ? undefined : vscodiumBaseVersion(product.version)) ?? super.baseVersion(product, packageVersion);
 	}
 }
 

@@ -18,7 +18,9 @@
 export * from './types';
 export { InstallationLayout, parseBaseVersion, getExtensionGallery, expandLocation, readInstallationLayout, findInstallationLayout } from './installation';
 export { EditorCli, EditorCliTarget, EditorCliOptions, cliEnvironment } from './editorCli';
-export { VSCodeDistribution, vscodeDownloadPlatform, vscodeLinuxArch } from './distributions/vscodeDistribution';
+export { VSCodeDistribution, vscodeDownloadPlatform, vscodeLinuxArch, downloadArchive, ArchiveDownload } from './distributions/vscodeDistribution';
+export { VSCodiumDistribution, vscodiumBaseVersion, vscodiumPlatform } from './distributions/vscodiumDistribution';
+export { createEditorSource, EditorSourceContext } from './sources/createSource';
 export { BaseEditorProfile, EditorProfileDefinition, StartupScreen, closeStartupScreen } from './profiles/baseProfile';
 export { VSCODE_PROFILE } from './profiles/vscode';
 export { VSCodiumProfile, VSCODIUM_PROFILE } from './profiles/vscodium';
@@ -39,5 +41,7 @@ export {
 	selectEditorLayer,
 	parseBaseVersionOption,
 	resolveInstallation,
+	locateInstallation,
+	withUserProfiles,
 	wantsInstalledEditor,
 } from './sources/installedSource';

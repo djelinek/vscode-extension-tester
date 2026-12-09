@@ -29,9 +29,8 @@ import { DEFAULT_STORAGE_FOLDER } from '../extester';
 import { EditorSource, ReleaseQuality } from '../editor/types';
 import { EditorCli } from '../editor/editorCli';
 import { parseChromiumVersionFromManifest, parseComponentVersionFromManifest, vscodeLinuxArch } from '../editor/distributions/vscodeDistribution';
-import { VSCODE_PROFILE } from '../editor/profiles/vscode';
-import { DownloadSource } from '../editor/sources/downloadSource';
-import { InstalledEditorOptions, InstalledSource, installedEditorOptions, wantsInstalledEditor } from '../editor/sources/installedSource';
+import { createEditorSource } from '../editor/sources/createSource';
+import { InstalledEditorOptions, installedEditorOptions } from '../editor/sources/installedSource';
 import { userDataDir } from '../launch/launchConfiguration';
 
 export { ReleaseQuality };
@@ -404,15 +403,11 @@ export class CodeUtil {
 	) {
 		this.downloadFolder = path.resolve(folder);
 		const editorOptions = installedEditorOptions(editor);
-		if (!wantsInstalledEditor(editorOptions) && editorOptions.baseVersion) {
-			console.warn(
-				'\x1b[33m%s\x1b[0m',
-				`WARNING: VS Code base version ${editorOptions.baseVersion} is ignored: it applies to an installed editor, and none is named (--code_path or --editor)`,
-			);
-		}
-		this.source = wantsInstalledEditor(editorOptions)
-			? InstalledSource.resolve(editorOptions, { storage: this.downloadFolder })
-			: new DownloadSource(VSCODE_PROFILE, this.downloadFolder, type, { versions: async () => await this.getVSCodeVersions() });
+		this.source = createEditorSource(editorOptions, {
+			storage: this.downloadFolder,
+			quality: type,
+			versions: async () => await this.getVSCodeVersions(),
+		});
 		// an installed editor has one release stream, its own
 		this.releaseType = this.source.quality;
 		// the default stream is stable, so only an insider request can be told apart from the default

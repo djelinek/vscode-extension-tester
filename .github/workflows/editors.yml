@@ -1,8 +1,9 @@
 name: 🧩 Editors CI
 
-# Runs test groups in editors built on VS Code, installed the way users install
-# them, through EXTESTER_CODE_PATH (like --code_path). VSCodium only: other
-# editors' terms have to be checked before CI downloads them.
+# Runs test groups in editors built on VS Code. ExTester downloads VSCodium
+# itself (EXTESTER_EDITOR=vscodium, like --editor vscodium, with nothing
+# installed). VSCodium only: other editors' terms have to be checked before CI
+# downloads them.
 on:
   schedule:
     - cron: "0 2 * * 1"
@@ -17,7 +18,7 @@ on:
   workflow_dispatch:
     inputs:
       vscodium_version:
-        description: VSCodium release tag (e.g. 1.143.17232), empty for the latest
+        description: VS Code version VSCodium is built on (e.g. 1.143.1), empty for the latest
         required: false
         default: ""
 
@@ -49,8 +50,13 @@ jobs:
       - name: 👷🏻 Checkout Repository
         uses: actions/checkout@v7
 
-      - name: ⚙️ Set TEST_RESOURCES path
-        run: echo "TEST_RESOURCES=${{ runner.temp }}/test-resources" >> $GITHUB_ENV
+      - name: ⚙️ Set TEST_RESOURCES path and the editor
+        env:
+          VSCODIUM_VERSION: ${{ inputs.vscodium_version }}
+        run: |
+          echo "TEST_RESOURCES=${{ runner.temp }}/test-resources" >> $GITHUB_ENV
+          echo "EXTESTER_EDITOR=vscodium" >> $GITHUB_ENV
+          if [[ -n "$VSCODIUM_VERSION" ]]; then echo "CODE_VERSION=$VSCODIUM_VERSION" >> "$GITHUB_ENV"; fi
         shell: bash
 
       - name: ⚙️ Setup NodeJS
@@ -58,30 +64,6 @@ jobs:
         with:
           node-version: "lts/*"
           cache: npm
-
-      - name: 📥 Install VSCodium
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ inputs.vscodium_version }}
-        run: |
-          set -euo pipefail
-          if [[ -z "$VERSION" ]]; then
-            VERSION=$(gh release view --repo VSCodium/vscodium --json tagName --jq .tagName)
-          fi
-          case "$RUNNER_OS" in
-            Linux) asset="VSCodium-linux-x64-${VERSION}.tar.gz"; install="$RUNNER_TEMP/VSCodium" ;;
-            macOS) asset="VSCodium-darwin-arm64-${VERSION}.zip"; install="$RUNNER_TEMP/VSCodium.app" ;;
-            Windows) asset="VSCodium-win32-x64-${VERSION}.zip"; install="$RUNNER_TEMP/VSCodium" ;;
-          esac
-          gh release download "$VERSION" --repo VSCodium/vscodium --pattern "$asset" --dir "$RUNNER_TEMP"
-          case "$RUNNER_OS" in
-            Linux) mkdir -p "$install" && tar -xzf "$RUNNER_TEMP/$asset" -C "$install" ;;
-            macOS) ditto -x -k "$RUNNER_TEMP/$asset" "$RUNNER_TEMP" && xattr -r -d com.apple.quarantine "$install" || true ;;
-            Windows) mkdir -p "$install" && unzip -q "$RUNNER_TEMP/$asset" -d "$install" ;;
-          esac
-          echo "VSCodium $VERSION installed in $install"
-          echo "EXTESTER_CODE_PATH=$install" >> "$GITHUB_ENV"
 
       - name: 🔧 Install
         run: npm ci --ignore-scripts
@@ -93,15 +75,21 @@ jobs:
         run: npm install --workspace=extester-test
 
       - name: 🔎 Resolve the editor
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: npx extest resolve
         working-directory: tests/test-project
 
       - name: 🔍 Run Tests (macOS, windows)
         if: ${{ !startsWith(matrix.os, 'ubuntu') }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: npm run test:${{ matrix.group }} --workspace=extester-test
 
       - name: 🔍 Run Tests (linux)
         if: ${{ startsWith(matrix.os, 'ubuntu') }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: xvfb-run --auto-servernum --server-args='-screen 0 1920x1080x24' npm run test:${{ matrix.group }} --workspace=extester-test
 
       - name: 💾 Upload Screenshots, failure reports and ChromeDriver logs

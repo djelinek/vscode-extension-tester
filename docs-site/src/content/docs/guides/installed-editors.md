@@ -68,12 +68,23 @@ ExTester knows these editors by their `product.json` and finds them in their def
 | Editor   | `--editor` | Default locations                                                                                        | Notes                                                                                                                                                                                                                                                                              |
 | -------- | ---------- | -------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | VS Code  | `vscode`   | `/Applications/Visual Studio Code.app`, `/usr/share/code`, `%LOCALAPPDATA%\Programs\Microsoft VS Code` | Tests a VS Code you already have instead of a downloaded one.                                                                                                                                                                                                                      |
-| VSCodium | `vscodium` | `/Applications/VSCodium.app`, `/usr/share/codium`, `%LOCALAPPDATA%\Programs\VSCodium`                  | Download from [VSCodium releases](https://github.com/VSCodium/vscodium/releases). Its build number is dropped from the version, so `1.126.04524` is VS Code 1.126.0. ExTester's own CI runs test groups in it.                                                                     |
+| VSCodium | `vscodium` | `/Applications/VSCodium.app`, `/usr/share/codium`, `%LOCALAPPDATA%\Programs\VSCodium` | ExTester downloads it when it is not installed, see [Downloaded editors](#downloaded-editors). Its build number is dropped from the version, so `1.143.17232` is VS Code 1.143.1. ExTester's own CI runs test groups in it. |
 | IBM Bob  | `bob`      | `/Applications/IBM Bob.app`, `/usr/share/bobide`, `%LOCALAPPDATA%\Programs\IBM Bob`                    | Download from [bob.ibm.com](https://bob.ibm.com). Releases 2.0 to 2.3 are built on VS Code 1.126.0, below the oldest version ExTester supports. ExTester marks Bob's welcome screen as seen and keeps Bob's chat out of the secondary side bar, so tests start on a plain workbench. |
 
 ### First-run screens
 
 Each run starts with a fresh user data dir, so an editor shows its first-run screens every time. IBM Bob's "Welcome to Bob" screen covers the whole workbench and no setting turns it off. ExTester marks it as seen in the editor's storage before launch, which needs Node.js 22.13 or newer (`node:sqlite`). On an older Node.js, ExTester prints a warning and clicks "Skip for now" once the workbench is ready, which opens Bob's chat.
+
+## Downloaded editors
+
+`--editor vscodium` downloads VSCodium into the storage folder when it is not installed in its default locations, as ExTester downloads VS Code. `--code_path` never downloads.
+
+- `-c`/`--code_version` names the VS Code version VSCodium is built on, as for VS Code: `-c 1.143.1` gets the newest VSCodium build on VS Code 1.143.1, and `latest`, `min` and `max` work as usual. `-t insider` gets VSCodium Insiders.
+- The archive comes from [VSCodium's GitHub releases](https://github.com/VSCodium/vscodium/releases) and is checked against the SHA-256 VSCodium publishes.
+- The list of versions comes from the GitHub API, which allows 60 requests an hour without a token. Set `GITHUB_TOKEN` (or `GH_TOKEN`) to raise the limit, for example in GitHub Actions with `GITHUB_TOKEN: ${{ github.token }}`.
+- Extensions go to `<storage>/extensions`, as for an installed editor.
+
+IBM Bob can't be downloaded: install it from [bob.ibm.com](https://bob.ibm.com) first.
 
 ## Your own editor profile
 
