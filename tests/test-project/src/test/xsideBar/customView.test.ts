@@ -33,7 +33,7 @@ import {
 	WelcomeContentSection,
 	Workbench,
 } from 'vscode-extension-tester';
-import { waitFor } from '../testUtils';
+import { retry, waitFor } from '../testUtils';
 
 describe('CustomTreeSection', () => {
 	let section: CustomTreeSection;
@@ -123,26 +123,39 @@ describe('CustomTreeSection', () => {
 	});
 
 	it('getAction of EMPTY works', async () => {
-		const action = (await emptySection.getAction('Refresh')) as ViewPanelAction;
-		expect(await action?.getLabel()).equals('Refresh');
-		await emptySection.collapse();
+		try {
+			const action = (await emptySection.getAction('Refresh')) as ViewPanelAction;
+			expect(await action?.getLabel()).equals('Refresh');
+		} finally {
+			// Always collapse, otherwise the expanded section squeezes 'Test View' and later tests fail too
+			await emptySection.collapse();
+		}
 	});
 
 	(process.platform === 'darwin' && satisfies(VSBrowser.instance.version, '<1.101.0') ? it.skip : it)('getAction dropdown works', async () => {
-		const action = (await section.getAction('Hello Who...')) as ViewPanelActionDropdown;
-		const menu = await action.open();
+		// The header toolbar can be re-rendered while the dropdown opens (stale button or detached
+		// shadow root), so look the button up again and retry the whole open.
+		const menu = await retry(
+			async () => {
+				const action = (await section.getAction('Hello Who...')) as ViewPanelActionDropdown;
+				return await action.open();
+			},
+			{ maxRetries: 3, retryDelay: 300 },
+		);
 		expect(menu).not.undefined;
 
 		await menu.select('Hello a World');
-		const infoMessage = await (await new Workbench().openNotificationsCenter()).getNotifications(NotificationType.Info);
-		expect(await infoMessage[0].getMessage()).to.equal('Hello World, Test Project!');
+		// the notification shows up a moment after the menu item is selected, and an older one can be listed first
+		const infoMessage = await (await new Workbench().openNotificationsCenter()).waitForNotification('Hello World, Test Project!');
+		expect(await infoMessage.getMessage()).to.equal('Hello World, Test Project!');
 		await (await new Workbench().openNotificationsCenter()).clearAllNotifications();
 	});
 
 	it('findWelcomeContent returns undefined if no WelcomeContent is present', async () => {
 		expect(await section.findWelcomeContent()).to.be.undefined;
 		await emptyViewSection.expand();
-		expect(await emptyViewSection.findWelcomeContent()).to.not.be.undefined;
+		// the welcome content is rendered after the section expands
+		expect(await waitFor(async () => await emptyViewSection.findWelcomeContent(), { timeout: 5000 })).to.not.be.undefined;
 	});
 
 	it('findWelcomeContent returns the section', async () => {
@@ -233,8 +246,11 @@ describe('CustomTreeSection', () => {
 		});
 
 		it('hasChildren works for expandable elements without children', async () => {
-			const cItem = await section.findItem('c');
-			expect(await cItem?.hasChildren()).is.false;
+			const cItem = (await waitFor(async () => await section.findItem('c'), {
+				timeout: 5_000,
+				message: 'Item "c" not found in Test View',
+			})) as CustomTreeItem;
+			expect(await cItem.hasChildren()).is.false;
 		});
 
 		it('getChildren works', async () => {

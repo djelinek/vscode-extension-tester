@@ -15,24 +15,47 @@
  * limitations under the License.
  */
 
-import { VSBrowser } from '../browser';
-import * as fs from 'fs-extra';
-import Mocha from 'mocha';
+import type { EditorProfile } from '../editor/types';
 import { globSync } from 'glob';
-import { CodeUtil, CustomPageObjectsOptions, ReleaseQuality, SeedFilesOptions } from '../util/codeUtil';
 import * as path from 'node:path';
-import * as yaml from 'js-yaml';
-import sanitize from 'sanitize-filename';
 import { logging } from 'selenium-webdriver';
-import * as os from 'node:os';
+import { VSBrowser } from '../browser';
+import { CodeShortcut, createCodeShortcut } from '../util/codeShortcut';
+import { CodeUtil, CustomPageObjectsOptions, ReleaseQuality, SeedFilesOptions } from '../util/codeUtil';
 import { Coverage } from '../util/coverage';
 import { registerTypeScript } from '../util/typescript';
+import { createTestRunnerAdapter, DEFAULT_TEST_RUNNER, TestRunnerAdapter } from './adapter';
 
-/** YAML 1.2 core schema plus merge keys, matching how mocha parses .mocharc.yml */
-const MOCHARC_YAML_SCHEMA = yaml.CORE_SCHEMA.withTags(yaml.mergeTag);
+export { exitCode, type GlobalFixturesState, type WorkbenchLifecycle } from './adapter';
+export { endRun, screenshotsReport } from './runReport';
+export {
+	DEFAULT_MOCHA_CONFIG_FILES,
+	findMochaConfig,
+	installFailureReports,
+	installGlobalFixtures,
+	readMochaConfig,
+	type FailureReporting,
+	type GlobalFixture,
+	type ReportingBrowser,
+} from './mocha/mochaAdapter';
 
 /**
- * Expand test file glob patterns into the ordered set of files Mocha will load
+ * Compares test file paths by their characters, with forward slashes on every platform,
+ * so the files sort the same way on Windows, macOS and Linux and in every locale.
+ */
+function compareTestFiles(a: string, b: string): number {
+	const keyA = a.split(path.sep).join('/');
+	const keyB = b.split(path.sep).join('/');
+	if (keyA === keyB) {
+		return 0;
+	}
+	return keyA < keyB ? -1 : 1;
+}
+
+/**
+ * Expand test file glob patterns into the ordered set of files the test runner will load.
+ * Patterns keep the order they are given in. The files one pattern matches load in
+ * alphabetical order of their paths, because glob itself does not guarantee any order.
  * @param testFilesPattern glob patterns of test files, optionally wrapped in single quotes
  */
 export function expandTestFiles(testFilesPattern: string[]): Set<string> {
@@ -40,8 +63,8 @@ export function expandTestFiles(testFilesPattern: string[]): Set<string> {
 	for (const pattern of testFilesPattern) {
 		const universalPattern = pattern.replace(/'/g, '');
 		globSync(universalPattern)
-			.reverse()
-			.forEach((val) => testFiles.add(val));
+			.sort(compareTestFiles)
+			.forEach((file) => testFiles.add(file));
 	}
 	return testFiles;
 }
@@ -55,10 +78,11 @@ export function withLocators(testFiles: Iterable<string>, customPageObjects?: Cu
 }
 
 /**
- * Mocha runner wrapper
+ * Runs the UI tests: owns the VS Code workbench (launch, shutdown, coverage, cleanup) and hands its
+ * lifecycle to a test runner adapter, which loads and runs the test files.
  */
 export class VSRunner {
-	private readonly mocha: Mocha;
+	private readonly adapter: TestRunnerAdapter;
 	private readonly chromeBin: string;
 	private readonly customSettings: object;
 	private readonly codeVersion: string;
@@ -67,7 +91,6 @@ export class VSRunner {
 	private readonly customPageObjects?: CustomPageObjectsOptions;
 	private readonly locale: string | undefined;
 	private readonly seedFiles?: SeedFilesOptions;
-	private readonly tmpLink = path.join(os.tmpdir(), 'extest-code');
 
 	constructor(
 		bin: string,
@@ -79,9 +102,9 @@ export class VSRunner {
 		cleanup: boolean = false,
 		locale?: string,
 		seedFiles?: SeedFilesOptions,
+		private readonly profile?: EditorProfile,
 	) {
-		const conf = this.loadConfig(config);
-		this.mocha = new Mocha(conf);
+		this.adapter = createTestRunnerAdapter(DEFAULT_TEST_RUNNER, { configFile: config });
 		this.chromeBin = bin;
 		this.customSettings = customSettings;
 		this.codeVersion = codeVersion;
@@ -93,17 +116,15 @@ export class VSRunner {
 	}
 
 	/**
-	 * Set up mocha suite, add vscode instance handling, run tests
+	 * Start VS Code and run the tests with the test runner adapter
 	 * @param testFilesPattern glob pattern of test files to run
 	 * @param logLevel The logging level for the Webdriver
-	 * @return The exit code of the mocha process
+	 * @return The exit code of the test run
 	 */
-	runTests(testFilesPattern: string[], code: CodeUtil, resources: string[], logLevel: logging.Level = logging.Level.INFO): Promise<number> {
-		let unregister: (() => void) | undefined;
-		return new Promise<number>((resolve, reject) => {
-			const testFiles = expandTestFiles(testFilesPattern);
-			unregister = registerTypeScript(withLocators(testFiles, this.customPageObjects));
-
+	async runTests(testFilesPattern: string[], code: CodeUtil, resources: string[], logLevel: logging.Level = logging.Level.INFO): Promise<number> {
+		const testFiles = [...expandTestFiles(testFilesPattern)];
+		const unregister = registerTypeScript(withLocators(this.adapter.typeScriptInputs(testFiles), this.customPageObjects));
+		try {
 			const self = this;
 			const browser: VSBrowser = new VSBrowser(
 				this.codeVersion,
@@ -114,170 +135,95 @@ export class VSRunner {
 				this.locale,
 				this.seedFiles,
 			);
+			if (this.profile) {
+				browser.setEditorProfile(this.profile);
+			}
 			let coverage: Coverage | undefined;
+			let shortcut: CodeShortcut | undefined;
 
-			testFiles.forEach((file) => this.mocha.addFile(file));
-
-			this.mocha.suite.afterEach(async function () {
-				// Screenshot only genuinely failed tests — 'pending' (skipped) tests
-				// would otherwise produce misleading failure screenshots in CI artifacts.
-				if (this.currentTest?.state === 'failed') {
-					try {
-						const filename = sanitize(this.currentTest.fullTitle());
-						await browser.takeScreenshot(filename);
-					} catch (err) {
-						console.log('Screenshot capture failed.', err);
+			const setupWorkbench = this.withTimeout(
+				async () => {
+					if (code.coverageEnabled) {
+						coverage = new Coverage();
+						await coverage.loadConfig();
+						process.env.NODE_V8_COVERAGE = coverage?.targetDir;
 					}
-				}
-			});
 
-			this.mocha.suite.beforeAll(async function () {
-				this.timeout(180000);
-				if (code.coverageEnabled) {
-					coverage = new Coverage();
-					await coverage.loadConfig();
-					process.env.NODE_V8_COVERAGE = coverage?.targetDir;
-				}
+					const start = Date.now();
+					let binPath = self.chromeBin;
+					if (process.platform === 'darwin') {
+						shortcut = await createCodeShortcut(code.getCodeFolder(), self.chromeBin);
+						binPath = shortcut.binPath;
+					}
 
-				const start = Date.now();
-				const binPath = process.platform === 'darwin' ? await self.createShortcut(code.getCodeFolder(), self.tmpLink) : self.chromeBin;
-				// resources are passed to the launch itself: opening them with a
-				// second-instance CLI call during startup triggers webview resource
-				// corruption on VS Code >= 1.123.0 (microsoft/vscode#330243, #2454)
-				await browser.start(binPath, resources);
-				await browser.waitForWorkbench();
-				console.log(`Browser ready in ${Date.now() - start} ms`);
-				console.log('Launching tests...');
-			});
+					// resources are passed to the launch itself: opening them with a
+					// second-instance CLI call during startup triggers webview resource
+					// corruption on VS Code >= 1.123.0 (microsoft/vscode#330243, #2454)
+					await browser.start(binPath, resources);
+					await browser.waitForWorkbench();
 
-			this.mocha.suite.afterAll(async function () {
-				this.timeout(180000);
+					console.log(`Browser ready in ${Date.now() - start} ms`);
+					console.log('Launching tests...');
+				},
+				180000,
+				'Workbench setup timed out after 180 seconds',
+			);
 
-				try {
-					await browser.quit();
-				} catch (err) {
-					console.error('Error shutting down browser:', err);
-				}
-
-				if (process.platform === 'darwin') {
+			const teardownWorkbench = this.withTimeout(
+				async () => {
 					try {
-						if (await fs.pathExists(self.tmpLink)) {
-							fs.unlinkSync(self.tmpLink);
+						await browser.quit();
+					} catch (err) {
+						console.error('Error shutting down browser:', err);
+					}
+
+					await shortcut?.dispose();
+
+					if (code.coverageEnabled) {
+						try {
+							await coverage?.write();
+						} catch (err) {
+							console.error('Error writing coverage data:', err);
 						}
-					} catch (err) {
-						console.error('Error removing macOS symlink:', err);
 					}
-				}
 
-				if (code.coverageEnabled) {
 					try {
-						await coverage?.write();
+						code.uninstallExtension(self.cleanup);
 					} catch (err) {
-						console.error('Error writing coverage data:', err);
+						console.error('Error uninstalling extension:', err);
 					}
-				}
+				},
+				180000,
+				'Workbench teardown timed out after 180 seconds',
+			);
 
-				try {
-					code.uninstallExtension(self.cleanup);
-				} catch (err) {
-					console.error('Error uninstalling extension:', err);
-				}
+			return await this.adapter.run({
+				testFiles,
+				browser,
+				workbench: { setup: setupWorkbench, teardown: teardownWorkbench },
+				codeVersion: this.codeVersion,
+				releaseType: this.releaseType,
+			});
+		} finally {
+			unregister?.();
+		}
+	}
+
+	private withTimeout(fn: () => Promise<void>, ms: number, message: string): () => Promise<void> {
+		return async () => {
+			let timeout: NodeJS.Timeout | undefined;
+
+			// Keep this promise before calling fn to ensure the timeout is set up,
+			// as fn might be entirely synchronous even though it returns a Promise.
+			const timerPromise = new Promise<never>((_, reject) => {
+				timeout = setTimeout(() => reject(new Error(message)), ms);
 			});
 
 			try {
-				this.mocha.run((failures) => {
-					process.exitCode = failures ? 1 : 0;
-					if (process.exitCode) {
-						console.log('\x1b[33m%s\x1b[0m', `INFO: Screenshots of failures can be found in: ${browser.getScreenshotsDir()}\n`);
-					}
-					resolve(process.exitCode);
-				});
-			} catch (err) {
-				reject(err);
+				await Promise.race([fn(), timerPromise]);
+			} finally {
+				clearTimeout(timeout);
 			}
-		}).finally(() => unregister?.());
-	}
-
-	private async createShortcut(src: string, dest: string): Promise<string> {
-		try {
-			await fs.ensureSymlink(src, dest, 'dir');
-		} catch (err) {
-			return this.chromeBin;
-		}
-
-		const dir = path.parse(src);
-		const segments = this.chromeBin.split(path.sep);
-		const newSegments = dest.split(path.sep);
-
-		let found = false;
-		for (const segment of segments) {
-			if (!found) {
-				found = segment === dir.base;
-			} else {
-				newSegments.push(segment);
-			}
-		}
-		return path.join(dir.root, ...newSegments);
-	}
-
-	private loadConfig(config?: string): Mocha.MochaOptions {
-		const defaultFiles = ['.mocharc.js', '.mocharc.json', '.mocharc.yml', '.mocharc.yaml'];
-		let conf: Mocha.MochaOptions = {};
-		const isExplicit = !!config;
-		let file = config;
-		if (!config) {
-			file = path.resolve('.');
-			for (const defFile of defaultFiles) {
-				if (fs.existsSync(path.join(file, defFile))) {
-					file = path.join(file, defFile);
-					break;
-				}
-			}
-		}
-
-		if (file && fs.existsSync(file) && fs.statSync(file).isFile()) {
-			console.log(`Loading mocha configuration from ${file}`);
-			if (/\.(yml|yaml)$/.test(file)) {
-				try {
-					// js-yaml 5 throws on an empty stream and its default (YAML 1.2 core) schema no longer applies merge
-					// keys (`<<`). Keep the js-yaml 4 behaviour mocha itself still has: merge keys are honoured, and an
-					// empty or comment-only file means "no options".
-					const docs = yaml.loadAll(fs.readFileSync(file, 'utf-8'), { schema: MOCHARC_YAML_SCHEMA });
-					if (docs.length > 1) {
-						throw new Error('expected a single YAML document');
-					}
-					conf = (docs[0] as Mocha.MochaOptions | null | undefined) ?? {};
-				} catch (err) {
-					if (isExplicit) {
-						throw new Error(`Failed to parse mocha configuration ${file}: ${err}`);
-					}
-					console.log(`Invalid mocha configuration file ${file}, will be ignored:`, err);
-				}
-			} else if (/\.(js|json)$/.test(file)) {
-				try {
-					conf = require(path.resolve(file));
-				} catch (err) {
-					if (isExplicit) {
-						throw new Error(`Failed to load mocha configuration ${file}: ${err}`);
-					}
-					console.log(`Invalid mocha configuration file ${file}, will be ignored:`, err);
-				}
-			} else {
-				const msg = `Unsupported mocha configuration file extension: ${file}. Use .js, .json, .yml or .yaml.`;
-				if (isExplicit) {
-					throw new Error(msg);
-				}
-				console.log(msg);
-			}
-		}
-
-		if (process.env.MOCHA_GREP) {
-			conf.grep = process.env.MOCHA_GREP;
-		}
-		if (process.env.MOCHA_INVERT) {
-			conf.invert = process.env.MOCHA_INVERT === 'true';
-		}
-
-		return conf;
+		};
 	}
 }

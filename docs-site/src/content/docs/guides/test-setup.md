@@ -24,7 +24,12 @@ To run TypeScript tests without compiling them first, see [TypeScript Tests](/vs
 
 - `HTTP_PROXY` - route http requests through a proxy when downloading VS Code and ChromeDriver (see also `HTTPS_PROXY`).
 - `HTTPS_PROXY` / `NO_PROXY` - proxy for the https downloads of VS Code and ChromeDriver, and the usual no-proxy exception list.
-- `EXTENSIONS_FOLDER` - configuring the [extension path](https://code.visualstudio.com/docs/configure/extensions/extension-marketplace#_where-are-extensions-installed) where extensions are installed/loaded.
+- `EXTENSIONS_FOLDER` - configuring the [extension path](https://code.visualstudio.com/docs/configure/extensions/extension-marketplace#_where-are-extensions-installed) where extensions are installed/loaded. Every command that takes `-e` / `--extensions_dir` uses it as the default; the CLI option and the `extensionsDir` config key take precedence.
+
+  ```shell
+  export EXTENSIONS_FOLDER="./test-extensions"
+  ```
+
 - `EXTENSION_DEV_PATH` - The [developer extension](https://vscode-docs.readthedocs.io/en/stable/extensions/debugging-extensions/) that is loaded under development. ExTester passes it to VS Code as `--extensionDevelopmentPath`, so the extension is loaded from that folder instead of from an installed `.vsix`. Every test run honours it, and a relative path is resolved against the current working directory. Under `extest setup-and-run` the folder wins over the `.vsix` that was just packaged and installed, so ExTester prints which folder it loads the extension from, and warns if that folder does not exist. `--coverage` (on both `setup-and-run` and `run-tests`) overrides it with the current working directory, because that is the extension being instrumented; ExTester prints a warning with both paths when it replaces a value you set.
 
   ```shell
@@ -37,6 +42,8 @@ To run TypeScript tests without compiling them first, see [TypeScript Tests](/vs
   ```
 
 - `CODE_TYPE` - release stream to use when `-t`/`--type` is not passed; `insider` selects the insider stream, anything else selects stable.
+- `EXTESTER_CODE_PATH` - path of an installed VS Code or editor built on it to test in instead of downloading VS Code, the same as `--code_path`. `EXTESTER_EDITOR` finds an editor in its default install location, the same as `--editor`. `EXTESTER_CODE_BASE_VERSION` sets the VS Code version the editor is built on, the same as `--code_base_version`. They are used only when neither the CLI nor the config names an editor. `EXTESTER_EDITOR_PROFILE` adds your own editor profiles, the same as `--editor_profile`. See [Testing in an Installed Editor](/vscode-extension-tester/guides/installed-editors/).
+- `EXTESTER_HIDDEN_WINDOW` - (experimental) `true` launches VS Code (1.147+) with a window that is never shown or focused, the same as `--hidden_window`. See [Running With a Hidden Window](/vscode-extension-tester/guides/hidden-window/).
 - `MOCHA_GREP` / `MOCHA_INVERT` - override Mocha's `grep`/`invert` for the run without touching the mocharc file (`MOCHA_INVERT` applies only for the exact string `"true"`).
 
 ## Using the CLI
@@ -58,6 +65,10 @@ Options:
   -t, --type <type>             # Type of VS Code release (stable/insider)
   -n, --no_cache                # Disable caching of VS Code download (default: false)
   --config <path>               # Path to extester.config.json configuration file
+  --code_path <path>            # Test in an installed editor instead of downloading VS Code. See the Testing in an Installed Editor guide.
+  --editor <id>                 # Test in an editor found in its default install location, downloaded when it is not installed and can be (vscode, vscodium, bob)
+  --code_base_version <version> # VS Code version the installed editor is built on, for editors whose product.json does not name it
+  --editor_profile <file>       # JSON file of editor profiles to add to the built-in ones
   -h, --help                    # output usage information
 ```
 
@@ -76,6 +87,10 @@ Options:
   -t, --type <type>             # Type of VS Code release (stable/insider)
   -n, --no_cache                # Disable caching of ChromeDriver download (default: false)
   --config <path>               # Path to extester.config.json configuration file
+  --code_path <path>            # Test in an installed editor instead of downloading VS Code. See the Testing in an Installed Editor guide.
+  --editor <id>                 # Test in an editor found in its default install location, downloaded when it is not installed and can be (vscode, vscodium, bob)
+  --code_base_version <version> # VS Code version the installed editor is built on, for editors whose product.json does not name it
+  --editor_profile <file>       # JSON file of editor profiles to add to the built-in ones
   -h, --help                    # display help for command
 ```
 
@@ -96,6 +111,10 @@ Options:
   -t, --type <type>                            # Type of VS Code release (stable/insider)
   -i, --install_dependencies                   # Automatically install extensions your extension depends on (default: false)
   --config <path>                              # Path to extester.config.json configuration file
+  --code_path <path>                           # Test in an installed editor instead of downloading VS Code. See the Testing in an Installed Editor guide.
+  --editor <id>                                # Test in an editor found in its default install location, downloaded when it is not installed and can be (vscode, vscodium, bob)
+  --code_base_version <version>                # VS Code version the installed editor is built on, for editors whose product.json does not name it
+  --editor_profile <file>                      # JSON file of editor profiles to add to the built-in ones
   -h, --help                                   # display help for command
 
 ```
@@ -115,6 +134,10 @@ Options:
   -t, --type <type>                            # Type of VS Code release (stable/insider)
   -p, --pre_release                            # Installs the pre-release version of the extension
   --config <path>                              # Path to extester.config.json configuration file
+  --code_path <path>                           # Test in an installed editor instead of downloading VS Code. See the Testing in an Installed Editor guide.
+  --editor <id>                                # Test in an editor found in its default install location, downloaded when it is not installed and can be (vscode, vscodium, bob)
+  --code_base_version <version>                # VS Code version the installed editor is built on, for editors whose product.json does not name it
+  --editor_profile <file>                      # JSON file of editor profiles to add to the built-in ones
   -h, --help                                   # display help for command
 ```
 
@@ -137,6 +160,10 @@ Options:
   -i, --install_dependencies                   # Automatically install extensions your extension depends on (default: false)
   -n, --no_cache                               # Disable caching of VS Code and ChromeDriver downloads (default: false)
   --config <path>                              # Path to extester.config.json configuration file
+  --code_path <path>                           # Test in an installed editor instead of downloading VS Code. See the Testing in an Installed Editor guide.
+  --editor <id>                                # Test in an editor found in its default install location, downloaded when it is not installed and can be (vscode, vscodium, bob)
+  --code_base_version <version>                # VS Code version the installed editor is built on, for editors whose product.json does not name it
+  --editor_profile <file>                      # JSON file of editor profiles to add to the built-in ones
   -h, --help                                   # display help for command
 ```
 
@@ -163,9 +190,14 @@ Options:
   -f, --offline                                # Attempt to run without internet connection, make sure to have all requirements downloaded (default: false)
   -C, --coverage                               # Enable code coverage using c8
   -L, --locale <locale>                        # Launch VS Code with the given display language (e.g. ru, zh-cn). Requires the matching language pack extension to already be installed. See the Locale Testing guide.
+  --hidden_window                              # Experimental: launch VS Code (1.147+) with a window that is never shown or focused (default: false). See the Running With a Hidden Window guide.
   -r, --open_resource <resources...>           # Open resources in VS Code. Multiple files and folders can be specified.
   -p, --custom_page_objects <path>             # Path to a JavaScript or TypeScript locator contribution file for custom page objects
   --config <path>                              # Path to extester.config.json configuration file
+  --code_path <path>                           # Test in an installed editor instead of downloading VS Code. See the Testing in an Installed Editor guide.
+  --editor <id>                                # Test in an editor found in its default install location, downloaded when it is not installed and can be (vscode, vscodium, bob)
+  --code_base_version <version>                # VS Code version the installed editor is built on, for editors whose product.json does not name it
+  --editor_profile <file>                      # JSON file of editor profiles to add to the built-in ones
   -h, --help                                   # display help for command
 ```
 
@@ -196,10 +228,49 @@ Options:
   -r, --open_resource <resources...>           # Open resources in VS Code. Multiple files and folders can be specified.
   -n, --no_cache                               # Disable caching of VS Code and ChromeDriver downloads (default: false)
   -L, --locale <locale>                        # Launch VS Code with the given display language (e.g. ru, zh-cn). Requires the language pack to be installed via -i. See the Locale Testing guide.
+  --hidden_window                              # Experimental: launch VS Code (1.147+) with a window that is never shown or focused (default: false). See the Running With a Hidden Window guide.
   -p, --custom_page_objects <path>             # Path to a JavaScript or TypeScript locator contribution file for custom page objects
   --config <path>                              # Path to extester.config.json configuration file
+  --code_path <path>                           # Test in an installed editor instead of downloading VS Code. See the Testing in an Installed Editor guide.
+  --editor <id>                                # Test in an editor found in its default install location, downloaded when it is not installed and can be (vscode, vscodium, bob)
+  --code_base_version <version>                # VS Code version the installed editor is built on, for editors whose product.json does not name it
+  --editor_profile <file>                      # JSON file of editor profiles to add to the built-in ones
   -h, --help                                   # display help for command
 ```
+
+### Print the Resolved Setup
+
+Print, as JSON and without downloading anything, which VS Code version, release type and folders `setup-and-run` would use with the same options, environment variables and config file. Tools that wrap ExTester, such as the [GitHub Action](/vscode-extension-tester/guides/github-actions/), use it to key caches and find screenshots and reports.
+
+```shell
+Usage: extest resolve [options]
+
+Options:
+  -s, --storage <storage>        # Use this folder for all test resources
+  -c, --code_version <version>   # Version of VS Code; use `min`/`max` for the oldest/latest version supported by ExTester
+  -t, --type <type>              # Type of VS Code release (stable/insider)
+  --config <path>                # Path to extester.config.json configuration file
+  --code_path <path>             # Test in an installed editor instead of downloading VS Code. See the Testing in an Installed Editor guide.
+  --editor <id>                  # Test in an editor found in its default install location, downloaded when it is not installed and can be (vscode, vscodium, bob)
+  --code_base_version <version>  # VS Code version the installed editor is built on, for editors whose product.json does not name it
+  --editor_profile <file>        # JSON file of editor profiles to add to the built-in ones
+  --default_version <version>    # Stable version to use when neither --code_version, CODE_VERSION nor the config sets one, instead of `latest`
+  -h, --help                     # display help for command
+```
+
+```json
+{
+  "extesterVersion": "8.31.0",
+  "requestedVersion": "max",
+  "vscodeVersion": "1.149.0",
+  "type": "stable",
+  "storage": "/tmp/test-resources",
+  "codeFolder": "/tmp/test-resources/VSCode-linux-x64",
+  "chromeDriverFolder": "/tmp/test-resources/chromedriver-linux64"
+}
+```
+
+`requestedVersion` is `null` when nothing asked for a version and `latest` is used. Insider always defaults to `latest`, because `min` and `max` are stable version numbers. The command asks the VS Code update service for the versions of the release stream: it resolves `latest` and fails, as `get-vscode` would, for a version the stream does not have. Available since ExTester 8.31.0.
 
 ## How custom settings propagate
 
@@ -214,6 +285,7 @@ Before launch, ExTester merges your settings **on top of** its own framework def
 | `window.titleBarStyle`                           | `custom`                        | TitleBar/menu page objects only work with the custom title bar                                                                                           |
 | `window.menuStyle`                               | `custom` (VS Code ≥ 1.101 only) | TitleBar/menu page objects only work with the custom title bar; the setting does not exist before VS Code 1.101                                          |
 | `window.dialogStyle`                             | `custom`                        | ModalDialog page objects (incl. the dirty-editor discard) need it                                                                                        |
+| `window.controlsStyle`                           | `custom`                        | Windows/Linux: the maximize/restore buttons become part of the page, so `VSBrowser.setSize`/`restore` and `WindowControls` can unmaximize the window |
 | `workbench.reduceMotion`                         | `on`                            | Disables UI animations that make element waits environment-dependent                                                                                     |
 | `workbench.hover.delay`                          | 7 days                          | Workbench tooltips are DOM overlays that appear while the WebDriver pointer rests on the last click point, never auto-hide, and intercept the next click |
 | `editor.stickyScroll.enabled`                    | `false`                         | The sticky-scroll overlay eats clicks aimed at the top editor lines                                                                                      |
@@ -323,7 +395,7 @@ Settings are resolved in this order — later sources override earlier ones:
 built-in defaults  ←  extended base configs (in order)  ←  extester.config.json  ←  CLI flags
 ```
 
-Boolean options are an exception: a `true` in the config file cannot be switched off from the command line (`installDependencies`, `noCache`, `cleanup`, `offline` are OR-ed with their CLI flags). Remove the value from the config file to disable it.
+Boolean options are an exception: a `true` in the config file cannot be switched off from the command line (`installDependencies`, `noCache`, `cleanup`, `offline`, `hiddenWindow` are OR-ed with their CLI flags). Remove the value from the config file to disable it.
 
 Environment variables (`CODE_VERSION`, `TEST_RESOURCES`, etc.) continue to apply at their existing layer inside ExTester and are not affected by the config file.
 
@@ -340,11 +412,15 @@ Controls VS Code + ChromeDriver download and extension installation. Used by `ge
 | `vscodeVersion`       | string                    | `"latest"`                                    | `-c` / `--code_version`         | VS Code version: `latest`, `min`, `max`, or `1.X.Y`                                                        |
 | `type`                | `"stable"` \| `"insider"` | `"stable"`                                    | `-t` / `--type`                 | VS Code release stream                                                                                     |
 | `storage`             | string                    | `$TEST_RESOURCES` or `$TMPDIR/test-resources` | `-s` / `--storage`              | Folder for all downloaded test resources                                                                   |
-| `extensionsDir`       | string                    | —                                             | `-e` / `--extensions_dir`       | VS Code extensions directory override                                                                      |
+| `extensionsDir`       | string                    | `$EXTENSIONS_FOLDER`                          | `-e` / `--extensions_dir`       | VS Code extensions directory override                                                                      |
 | `packageOptions`      | object                    | —                                             | `--package_options`             | vsce `IPackageOptions` forwarded to `vsce.createVSIX()`                                                    |
 | `settings`            | string                    | —                                             | `-o` / `--code_settings`        | Custom `settings.json` applied before setup-phase CLI steps (e.g. proxy settings for marketplace installs) |
 | `installDependencies` | boolean                   | `false`                                       | `-i` / `--install_dependencies` | Install marketplace dependencies automatically                                                             |
 | `noCache`             | boolean                   | `false`                                       | `-n` / `--no_cache`             | Skip cached downloads                                                                                      |
+| `codePath`            | string                    | `$EXTESTER_CODE_PATH`                                | `--code_path`                   | Installed editor to test in instead of downloading VS Code. See [Testing in an Installed Editor](/vscode-extension-tester/guides/installed-editors/) |
+| `editor`              | string                    | `$EXTESTER_EDITOR`                              | `--editor`                      | Id of an editor profile (`vscode`, `vscodium`, `bob`) to find in its default install location        |
+| `codeBaseVersion`   | string                    | `$EXTESTER_CODE_BASE_VERSION`                   | `--code_base_version`          | VS Code version (`x.y.z`) the installed editor is built on, for editors whose `product.json` does not name it |
+| `editorProfile`     | string                    | `$EXTESTER_EDITOR_PROFILE`                      | `--editor_profile`             | JSON file of your own editor profiles. See [Your own editor profile](/vscode-extension-tester/guides/installed-editors/#your-own-editor-profile) |
 
 #### `run` section
 
@@ -352,11 +428,11 @@ Controls test execution inside VS Code. Used by `run-tests` and `setup-and-run`.
 
 | Field               | Type                      | Default                                       | CLI equivalent                 | Description                                                                                                                                                                                                    |
 | ------------------- | ------------------------- | --------------------------------------------- | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `testFiles`         | string[]                  | —                                             | positional `[testFiles...]`    | Glob pattern(s) for test files. Used when no CLI positional args are provided.                                                                                                                                 |
+| `testFiles`         | string[]                  | —                                             | positional `[testFiles...]`    | Glob pattern(s) for test files. Used when no CLI positional args are provided. Patterns run in the given order; the files matched by each pattern run sorted by path.                                          |
 | `vscodeVersion`     | string                    | `"latest"`                                    | `-c` / `--code_version`        | VS Code version: `latest`, `min`, `max`, or `1.X.Y`                                                                                                                                                            |
 | `type`              | `"stable"` \| `"insider"` | `"stable"`                                    | `-t` / `--type`                | VS Code release stream                                                                                                                                                                                         |
 | `storage`           | string                    | `$TEST_RESOURCES` or `$TMPDIR/test-resources` | `-s` / `--storage`             | Folder for all downloaded test resources                                                                                                                                                                       |
-| `extensionsDir`     | string                    | —                                             | `-e` / `--extensions_dir`      | VS Code extensions directory override                                                                                                                                                                          |
+| `extensionsDir`     | string                    | `$EXTENSIONS_FOLDER`                          | `-e` / `--extensions_dir`      | VS Code extensions directory override                                                                                                                                                                          |
 | `settings`          | string                    | —                                             | `-o` / `--code_settings`       | Path to a custom VS Code `settings.json`. See [How custom settings propagate](#how-custom-settings-propagate)                                                                                                  |
 | `keybindings`       | string                    | —                                             | `--code_keybindings`           | Custom `keybindings.json` (JSONC array) seeded into the test instance                                                                                                                                          |
 | `snippets`          | string                    | —                                             | `--code_snippets`              | Folder of snippet files seeded into the test instance's `User/snippets`                                                                                                                                        |
@@ -368,6 +444,28 @@ Controls test execution inside VS Code. Used by `run-tests` and `setup-and-run`.
 | `resources`         | string[]                  | `[]`                                          | `-r` / `--open_resource`       | Files or folders to open in VS Code at startup                                                                                                                                                                 |
 | `customPageObjects` | string                    | —                                             | `-p` / `--custom_page_objects` | Path to a JavaScript or TypeScript locator contribution file                                                                                                                                                                |
 | `locale`            | string                    | —                                             | `-L` / `--locale`              | Display language locale (e.g. `ru`, `zh-cn`). Requires the language pack extension to be installed. See [Locale Testing](/vscode-extension-tester/guides/locale-testing/)                                                                                     |
+| `hiddenWindow`      | boolean                   | `false`                                       | `--hidden_window`              | Experimental: launch VS Code (1.147+) with a window that is never shown or focused. See [Running With a Hidden Window](/vscode-extension-tester/guides/hidden-window/)                                                       |
+| `codePath`          | string                    | `$EXTESTER_CODE_PATH`                                | `--code_path`                  | Installed editor to test in instead of downloading VS Code. See [Testing in an Installed Editor](/vscode-extension-tester/guides/installed-editors/) |
+| `editor`            | string                    | `$EXTESTER_EDITOR`                              | `--editor`                     | Id of an editor profile (`vscode`, `vscodium`, `bob`) to find in its default install location |
+| `codeBaseVersion`   | string                    | `$EXTESTER_CODE_BASE_VERSION`                   | `--code_base_version`          | VS Code version (`x.y.z`) the installed editor is built on, for editors whose `product.json` does not name it |
+| `editorProfile`     | string                    | `$EXTESTER_EDITOR_PROFILE`                      | `--editor_profile`             | JSON file of your own editor profiles. See [Your own editor profile](/vscode-extension-tester/guides/installed-editors/#your-own-editor-profile) |
+
+#### `runner` section
+
+Read only by the [ExTester Runner](/vscode-extension-tester/guides/extester-runner/#project-configuration) VS Code extension. The CLI ignores it. The Runner takes the VS Code version, type and storage folder from `setup` and `run`, so they are not repeated here.
+
+| Field            | Type     | Default                   | Description                                                                          |
+| ---------------- | -------- | ------------------------- | ------------------------------------------------------------------------------------ |
+| `testFileGlob`   | string   | `**/ui-test/**/*.test.ts` | Glob that discovers the test files shown in the Runner's test view                   |
+| `excludeGlob`    | string   | `**/node_modules/**`      | Glob of paths excluded from test discovery                                           |
+| `ignorePathPart` | string   | —                         | Leading path segment hidden from folder names in the test view                       |
+| `rootFolder`     | string   | —                         | Folder with the TypeScript test sources, dropped when a test is mapped to the output |
+| `outputFolder`   | string   | `out`                     | Folder with the compiled JavaScript tests                                            |
+| `runSources`     | boolean  | `false`                   | Run the TypeScript sources instead of the compiled tests                             |
+| `additionalArgs` | string[] | `[]`                      | Additional arguments for `extest setup-and-run`                                      |
+| `env` | object | `{}` | Environment variables for test runs, as names and string values |
+| `preRunTask` | string | — | VS Code task to run before each test run, such as `npm: compile` |
+| `runCommand` | string | — | Command that runs the tests instead of `extest setup-and-run`; `${target}` is replaced by the tests to run |
 
 ### Editor autocomplete
 
@@ -483,6 +581,8 @@ export interface RunOptions {
   keybindings?: string;
   /** path to a folder of snippet files seeded into the test instance's User/snippets */
   snippets?: string;
+  /** experimental: launch VS Code (1.147+) with a window that is never shown or focused */
+  hiddenWindow?: boolean;
 }
 
 export interface CustomPageObjectsOptions {

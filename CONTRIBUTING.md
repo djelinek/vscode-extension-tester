@@ -34,6 +34,12 @@ Now that you have the code, you will need to build the project. First, we need t
 npm install
 ```
 
+The repository requires **npm 11.2 or newer** (Node.js 24 and later ship with it). The `package-lock.json` is generated with npm 11, and older npm versions resolve the `overrides` differently and would rewrite it, so npm refuses to run in this repository with an older version (`EBADDEVENGINES`). If you are on Node.js 22, upgrade npm first:
+
+```bash
+npm install -g npm@11
+```
+
 ### Test It
 
 **When you make a change, make sure the tests are passing**. In the `tests/test-project` directory there is a dummy VS Code extension we use to test the framework itself.
@@ -60,6 +66,24 @@ The framework report is configured in `.github/c8-framework.json`. **Do not add 
 User documentation lives in `docs-site/` and is published to the [documentation site](https://redhat-developer.github.io/vscode-extension-tester/). Update the relevant page in the same pull request as a behaviour or API change.
 
 The root `README.md` is also the README of the `vscode-extension-tester` npm package: `packages/extester/README.md` is generated from it by the package `build` script and is not tracked in git, so edit the root file only.
+
+#### Writing a blog post
+
+The documentation site has a [blog](https://redhat-developer.github.io/vscode-extension-tester/blog/) for release announcements, deep dives and tips, built with [starlight-blog](https://starlight-blog-docs.vercel.app/). To publish a post, open a pull request that adds a Markdown file to `docs-site/src/content/docs/blog/`; the file name becomes the URL (`blog/my-post.md` is published at `/blog/my-post/`). A post needs at least a `title` and a `date`:
+
+```md
+---
+title: Testing webviews with ExTester
+date: 2026-12-08
+authors: djelinek
+tags: [webviews, tips]
+excerpt: A short summary shown in the post list.
+---
+
+Post content in Markdown.
+```
+
+`authors` refers to an entry in the `authors` map of the `starlightBlog` plugin in `docs-site/astro.config.mjs`: add yourself there in your first post, or give the author inline as `authors: { name: 'Jane Doe', url: 'https://github.com/janedoe' }`. Link to documentation pages with site paths such as `/vscode-extension-tester/guides/hidden-window/`, so the link validator can check them. Run `npm run dev` in `docs-site/` to preview the post at http://localhost:4321/vscode-extension-tester/blog/.
 
 ### Pull Requests
 
@@ -96,13 +120,9 @@ When the automated workflow creates a version update PR:
 
 - [ ] Check all related PR's were merged and the `Main CI` is green
 
-1. Execute `npm run version`
-   - [ ] commit changes and open new PR
-   - [ ] wait for PR is approved and merged
-   - [ ] after merge, wait until `Main CI` is green
-2. Execute `npm run publish`
-   - [ ] create and push new `vX.X.X` tag
-   - [ ] create a new GitHub [release](../../releases) from a new `vX.X.X` tag (with generated release notes)
+1. Run the [🚀 Publish ExTester](../../actions/workflows/auto-release.yml) workflow from `main` with the new versions of the packages to release.
+   - it bumps the versions, commits `chore(release): Publish X.Y.Z`, publishes to npm, pushes the `vX.Y.Z` tags and creates the GitHub release with generated notes
+   - use the dry-run option first to check the changelog
 
 ### Post publish tasks
 
@@ -111,6 +131,18 @@ When the automated workflow creates a version update PR:
   - [ ] Merge PR's opened by Dependabot
   - [ ] Check Main CI build is green
 - _(optional)_ Spread a message about new release using IM tools, mailing lists and social media
+
+## Release new ExTester Runner version
+
+- [ ] Check all related PR's were merged and the `Main CI` is green
+
+1. Run the [🚀 Publish ExTester Runner](../../actions/workflows/runner-publish.yaml) workflow from `main`.
+   - leave `version` empty to release the current `X.Y.Z-SNAPSHOT` version without `-SNAPSHOT`, or type another version
+   - leave `next_version` empty to continue with the next minor `-SNAPSHOT` version
+   - the workflow releases the current tip of `main`: it commits `chore(extester-runner): release X.Y.Z`, tags `runner-vX.Y.Z`, commits the next `-SNAPSHOT` version, pushes both commits and the tag, publishes to the VS Code Marketplace and Open VSX and creates the GitHub release with the VSIX
+   - use the dry-run option to check the changelog and the VSIX without pushing or publishing anything
+2. If a publish step failed after the push, start a new run with `version` set to that release. It publishes the existing tag again and skips the targets that already have it. A run with an empty `version` is refused then, because there are no Runner changes since that tag.
+3. If the push was rejected because `main` moved during the run, start a new run (or use **Re-run all jobs**): it releases the new tip of `main`.
 
 ## DCO
 

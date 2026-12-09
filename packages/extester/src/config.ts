@@ -31,7 +31,7 @@ export interface ExTesterSetupConfig {
 	type?: 'stable' | 'insider';
 	/** Folder used for all test resources (VS Code binary, ChromeDriver, logs). Defaults to `$TEST_RESOURCES` or `$TMPDIR/test-resources`. */
 	storage?: string;
-	/** VS Code extensions directory override. */
+	/** VS Code extensions directory override. Defaults to `$EXTENSIONS_FOLDER`. */
 	extensionsDir?: string;
 	/** vsce packaging options forwarded directly to `vsce.createVSIX()`. */
 	packageOptions?: IPackageOptions;
@@ -41,6 +41,14 @@ export interface ExTesterSetupConfig {
 	installDependencies?: boolean;
 	/** Skip using a cached download and fetch a fresh copy. Defaults to `false`. */
 	noCache?: boolean;
+	/** Path to an installed VS Code or editor built on it (macOS `.app` bundle, install folder, or its executable) to test in instead of downloading VS Code. Defaults to `$EXTESTER_CODE_PATH` when neither `codePath` nor `editor` is set anywhere else. */
+	codePath?: string;
+	/** Editor profile id (`vscode`, `vscodium`, `bob`, or one from `editorProfile`): find the editor in its default install location, or describe the one at `codePath` with this profile. Defaults to `$EXTESTER_EDITOR` when neither `codePath` nor `editor` is set anywhere else. */
+	editor?: string;
+	/** VS Code version (`x.y.z`) the installed editor is built on, for editors whose product.json does not name it. Wins over what the editor says. Applies to the editor of this section, or to one named only by the environment; an `extends` override that names another editor drops it. Defaults to `$EXTESTER_CODE_BASE_VERSION` with the environment's editor. */
+	codeBaseVersion?: string;
+	/** JSON file of editor profiles to add to the built-in ones, for editors ExTester has no profile for. Defaults to `$EXTESTER_EDITOR_PROFILE`. */
+	editorProfile?: string;
 }
 
 /**
@@ -56,7 +64,7 @@ export interface ExTesterRunConfig {
 	type?: 'stable' | 'insider';
 	/** Folder used for all test resources. Defaults to `$TEST_RESOURCES` or `$TMPDIR/test-resources`. */
 	storage?: string;
-	/** VS Code extensions directory override. */
+	/** VS Code extensions directory override. Defaults to `$EXTENSIONS_FOLDER`. */
 	extensionsDir?: string;
 	/** Path to a custom VS Code `settings.json` file to use during the test run. */
 	settings?: string;
@@ -80,6 +88,48 @@ export interface ExTesterRunConfig {
 	customPageObjects?: string;
 	/** Display language locale for VS Code (e.g. `ru`, `zh-cn`, `fr`). Requires the matching language pack extension to be installed. */
 	locale?: string;
+	/** Experimental: launch VS Code (1.147+) with a window that is never shown or focused, so a local run does not take over the screen. Defaults to `false`. */
+	hiddenWindow?: boolean;
+	/** Path to an installed VS Code or editor built on it (macOS `.app` bundle, install folder, or its executable) to test in instead of downloading VS Code. Defaults to `$EXTESTER_CODE_PATH` when neither `codePath` nor `editor` is set anywhere else. */
+	codePath?: string;
+	/** Editor profile id (`vscode`, `vscodium`, `bob`, or one from `editorProfile`): find the editor in its default install location, or describe the one at `codePath` with this profile. Defaults to `$EXTESTER_EDITOR` when neither `codePath` nor `editor` is set anywhere else. */
+	editor?: string;
+	/** VS Code version (`x.y.z`) the installed editor is built on, for editors whose product.json does not name it. Wins over what the editor says. Applies to the editor of this section, or to one named only by the environment; an `extends` override that names another editor drops it. Defaults to `$EXTESTER_CODE_BASE_VERSION` with the environment's editor. */
+	codeBaseVersion?: string;
+	/** JSON file of editor profiles to add to the built-in ones, for editors ExTester has no profile for. Defaults to `$EXTESTER_EDITOR_PROFILE`. */
+	editorProfile?: string;
+}
+
+/**
+ * Runner section of `extester.config.json`.
+ * Read only by the ExTester Runner VS Code extension; the `extest` CLI ignores it.
+ * The VS Code version, release type and storage folder are not repeated here: the Runner
+ * reads them from the `setup` and `run` sections.
+ */
+export interface ExTesterRunnerConfig {
+	/** Glob pattern that discovers test files (e.g. `src/ui-test/**\/*.test.ts`). */
+	testFileGlob?: string;
+	/** Glob pattern of paths excluded from test discovery. */
+	excludeGlob?: string;
+	/** Leading path segment hidden from folder names in the Runner's test view. */
+	ignorePathPart?: string;
+	/** Folder with the TypeScript test sources. Its segments are dropped when mapping a test to `outputFolder`. */
+	rootFolder?: string;
+	/** Folder with the compiled JavaScript tests. */
+	outputFolder?: string;
+	/** Run the TypeScript test sources instead of the compiled JavaScript in `outputFolder`. */
+	runSources?: boolean;
+	/** Additional arguments for `extest setup-and-run`. */
+	additionalArgs?: string[];
+	/** Environment variables for the test run, such as credentials or feature flags read by the tests. */
+	env?: Record<string, string>;
+	/** VS Code task to run before the tests, such as `npm: compile`. The tests start only when it succeeds. */
+	preRunTask?: string;
+	/**
+	 * Command that runs the tests instead of `extest setup-and-run`, such as `npm run ui-test -- ${target}`.
+	 * `${target}` is replaced by the quoted path or glob of the tests to run, or appended when it is missing.
+	 */
+	runCommand?: string;
 }
 
 /**
@@ -106,16 +156,34 @@ export interface ExTesterConfig {
 	setup?: ExTesterSetupConfig;
 	/** Run options: test execution inside VS Code. */
 	run?: ExTesterRunConfig;
+	/** ExTester Runner options: test discovery and execution from the VS Code extension. */
+	runner?: ExTesterRunnerConfig;
 }
 
 /** Path-valued keys in ExTesterSetupConfig that must be resolved relative to the config file. */
-const SETUP_PATH_KEYS: (keyof ExTesterSetupConfig)[] = ['storage', 'extensionsDir', 'settings'];
+const SETUP_PATH_KEYS: (keyof ExTesterSetupConfig)[] = ['storage', 'extensionsDir', 'settings', 'codePath', 'editorProfile'];
 
 /** Path-valued keys in ExTesterRunConfig that must be resolved relative to the config file. */
-const RUN_PATH_KEYS: (keyof ExTesterRunConfig)[] = ['storage', 'extensionsDir', 'settings', 'keybindings', 'snippets', 'mochaConfig', 'customPageObjects'];
+const RUN_PATH_KEYS: (keyof ExTesterRunConfig)[] = [
+	'storage',
+	'extensionsDir',
+	'settings',
+	'keybindings',
+	'snippets',
+	'mochaConfig',
+	'customPageObjects',
+	'codePath',
+	'editorProfile',
+];
 
 /** Path-valued array keys in ExTesterRunConfig whose entries are plain paths (not glob patterns). */
 const RUN_PATH_ARRAY_KEYS: (keyof ExTesterRunConfig)[] = ['resources'];
+
+/** Path-valued keys in ExTesterRunnerConfig that must be resolved relative to the config file. */
+const RUNNER_PATH_KEYS: (keyof ExTesterRunnerConfig)[] = ['rootFolder', 'outputFolder', 'ignorePathPart'];
+
+/** Glob-valued keys in ExTesterRunnerConfig that must be resolved relative to the config file. */
+const RUNNER_GLOB_KEYS: (keyof ExTesterRunnerConfig)[] = ['testFileGlob', 'excludeGlob'];
 
 /**
  * Resolves a glob pattern relative to a base directory while preserving the glob syntax.
@@ -187,12 +255,49 @@ function resolvePaths(config: ExTesterConfig, baseDir: string): ExTesterConfig {
 		config = { ...config, run };
 	}
 
+	if (isPlainObject(config.runner)) {
+		const runner: Record<string, unknown> = { ...config.runner };
+		for (const key of RUNNER_PATH_KEYS) {
+			const val = runner[key];
+			if (typeof val === 'string' && !path.isAbsolute(val)) {
+				runner[key] = path.resolve(baseDir, val);
+			}
+		}
+		for (const key of RUNNER_GLOB_KEYS) {
+			const val = runner[key];
+			if (typeof val === 'string') {
+				runner[key] = resolveGlobPattern(baseDir, val);
+			}
+		}
+		config = { ...config, runner };
+	}
+
 	return config;
 }
 
 /** Returns true for plain (non-array) objects — the only values that are deep-merged. */
 function isPlainObject(value: unknown): value is Record<string, unknown> {
 	return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** Fields of a `setup` or `run` section that describe one installed editor together */
+const EDITOR_KEYS = new Set(['codePath', 'editor', 'codeBaseVersion']);
+
+/**
+ * Deep-merges two configs, except that the installed editor of a `setup` or `run` section is one
+ * group: an override that names an editor (`codePath` or `editor`) replaces the base's whole
+ * group, so the base's `codeBaseVersion` never applies to another editor.
+ */
+function mergeConfigFiles(base: Record<string, unknown>, override: Record<string, unknown>): Record<string, unknown> {
+	const trimmed: Record<string, unknown> = { ...base };
+	for (const section of ['setup', 'run']) {
+		const baseSection = base[section];
+		const overrideSection = override[section];
+		if (isPlainObject(baseSection) && isPlainObject(overrideSection) && (overrideSection.codePath || overrideSection.editor)) {
+			trimmed[section] = Object.fromEntries(Object.entries(baseSection).filter(([key]) => !EDITOR_KEYS.has(key)));
+		}
+	}
+	return mergeConfigs(trimmed, override);
 }
 
 /**
@@ -299,9 +404,9 @@ function loadConfigWithExtends(canonicalPath: string, visited: string[]): ExTest
 	for (const spec of specifiers) {
 		// Earlier bases are merged first, so later entries override earlier ones.
 		const base = loadConfigWithExtends(safeExtendsPath(spec, dir), chain);
-		merged = mergeConfigs(merged, base as Record<string, unknown>);
+		merged = mergeConfigFiles(merged, base as Record<string, unknown>);
 	}
-	return mergeConfigs(merged, self as Record<string, unknown>) as ExTesterConfig;
+	return mergeConfigFiles(merged, self as Record<string, unknown>) as ExTesterConfig;
 }
 
 /**
@@ -342,6 +447,32 @@ function safeConfigPath(filePath: string): string {
 	}
 
 	return resolved;
+}
+
+/**
+ * Loads a known `extester.config.json` file, including its `extends` bases, for tools
+ * that read the configuration outside the `extest` CLI (e.g. the ExTester Runner extension).
+ *
+ * Unlike {@link loadConfig}, the path is not restricted to the current working directory:
+ * it is chosen by the calling tool (for the Runner, from the open workspace), not taken from
+ * process input. It is canonicalised and must be a `.json` file. Paths in the file are
+ * resolved as in {@link loadConfig}, so the `runner` section receives absolute paths and globs.
+ *
+ * @param configPath Path of the config file. Throws when it does not exist or is invalid.
+ * @returns Parsed, merged and path-resolved {@link ExTesterConfig}.
+ */
+export function loadConfigFile(configPath: string): ExTesterConfig {
+	const resolved = path.resolve(configPath);
+	let canonical: string;
+	try {
+		canonical = realpathSync(resolved);
+	} catch {
+		throw new Error(`extester config: file not found: ${resolved}`);
+	}
+	if (path.extname(canonical).toLowerCase() !== '.json') {
+		throw new Error(`extester config: config file must be a .json file: ${canonical}`);
+	}
+	return loadConfigWithExtends(canonical, []);
 }
 
 /**
