@@ -73,7 +73,7 @@
     "glob": "^14.0.6",
     "got": "^16.2.0",
     "hpagent": "^1.2.0",
-    "js-yaml": "^5.5.0",
+    "js-yaml": "^5.5.1",
     "jsonc-parser": "^3.2.0",
     "sanitize-filename": "^1.6.5",
     "selenium-webdriver": "^4.53.0",
