@@ -26,6 +26,9 @@ import pjson from '../package.json';
 import { globSync } from 'glob';
 import { expandTestFiles, withLocators } from './suite/runner';
 import { assertTypeScriptLoader } from './util/typescript';
+import { compareVersions } from 'compare-versions';
+import type { InstalledEditorOptions } from './editor/sources/installedSource';
+import type { EditorInstallation } from './editor/types';
 
 /** Returns true when the string contains at least one glob special character. */
 function isGlobPattern(p: string): boolean {
@@ -83,6 +86,7 @@ export * from './browser';
 export * from './suite/mochaHooks';
 export * from '@redhat-developer/page-objects';
 export type { ExTesterConfig, ExTesterSetupConfig, ExTesterRunConfig } from './config';
+export type { EditorInstallation, InstalledEditorOptions } from './editor';
 
 export interface SetupOptions {
 	/** version of VS Code to test against, defaults to latest */
@@ -108,6 +112,38 @@ export const VSCODE_VERSION_MIN = pjson.supportedVersions['vscode-min'];
 export const VSCODE_VERSION_MAX = pjson.supportedVersions['vscode-max'];
 
 /**
+ * What a setup would use, as reported by {@link ExTester.resolveSetup} and `extest resolve`.
+ */
+export interface ResolvedSetup {
+	/** Version of vscode-extension-tester */
+	extesterVersion: string;
+	/** VS Code version as requested (CODE_VERSION, option or config), or null when nothing asked for one and `latest` is used */
+	requestedVersion: string | null;
+	/** VS Code version that would be downloaded, with `min`, `max` and `latest` resolved */
+	vscodeVersion: string;
+	/** VS Code release stream */
+	type: ReleaseQuality;
+	/** Absolute path of the test resources folder */
+	storage: string;
+	/** Absolute path VS Code is unpacked to */
+	codeFolder: string;
+	/** Absolute path ChromeDriver is unpacked to */
+	chromeDriverFolder: string;
+	/**
+	 * The installed editor tests run in, with `--code_path` or `--editor`; `codeFolder` is then its
+	 * installation. Without its product.json, which can be tens of KB.
+	 */
+	editor?: Omit<EditorInstallation, 'product'>;
+}
+
+/** An installation without its product.json */
+function withoutProduct(installation: EditorInstallation): Omit<EditorInstallation, 'product'> {
+	const copy: Partial<EditorInstallation> = { ...installation };
+	delete copy.product;
+	return copy as Omit<EditorInstallation, 'product'>;
+}
+
+/**
  * ExTester
  */
 export class ExTester {
@@ -119,9 +155,17 @@ export class ExTester {
 		releaseType: ReleaseQuality = ReleaseQuality.Stable,
 		extensionsDir?: string,
 		coverage?: boolean,
+		editor?: InstalledEditorOptions,
 	) {
-		this.code = new CodeUtil(storageFolder, releaseType, extensionsDir, coverage);
+		this.code = new CodeUtil(storageFolder, releaseType, extensionsDir, coverage, editor);
 		this.chrome = new DriverUtil(storageFolder);
+		const installed = this.code.getEditorSource().installedEditor();
+		if (installed && compareVersions(installed.baseVersion, VSCODE_VERSION_MIN) < 0) {
+			console.warn(
+				'\x1b[33m%s\x1b[0m',
+				`WARNING: ${installed.displayName} is built on VS Code ${installed.baseVersion}, older than the oldest VS Code ExTester supports (${VSCODE_VERSION_MIN}). Page objects may not match its UI.`,
+			);
+		}
 	}
 
 	/**
@@ -131,6 +175,28 @@ export class ExTester {
 	 */
 	async downloadCode(version: string = 'latest', noCache: boolean = false): Promise<void> {
 		return await this.code.downloadVSCode(loadCodeVersion(version), noCache);
+	}
+
+	/**
+	 * Work out, without downloading anything, which VS Code version and which
+	 * folders a setup with these options would use. Tools that wrap extest,
+	 * such as the GitHub Action, use it to key caches and find artifacts.
+	 * Resolving `latest` asks the VS Code update service for the newest version.
+	 * @param vscodeVersion requested version, as for {@link downloadCode}; `CODE_VERSION` still wins
+	 */
+	async resolveSetup(vscodeVersion?: string): Promise<ResolvedSetup> {
+		const requested = process.env.CODE_VERSION || vscodeVersion || null;
+		const installed = this.code.getEditorSource().installedEditor();
+		return {
+			extesterVersion: pjson.version,
+			requestedVersion: requested,
+			vscodeVersion: await this.code.resolveVersion(loadCodeVersion(vscodeVersion)),
+			type: this.code.getReleaseType(),
+			storage: this.code.getStorageFolder(),
+			codeFolder: this.code.getCodeFolder(),
+			chromeDriverFolder: this.chrome.getChromeDriverFolder(),
+			...(installed ? { editor: withoutProduct(installed) } : {}),
+		};
 	}
 
 	/**
@@ -228,7 +294,14 @@ export class ExTester {
 	 * @param noCache whether to skip using cached version
 	 */
 	async downloadChromeDriver(vscodeVersion: string = 'latest', noCache: boolean = false): Promise<string> {
-		const chromiumVersion = await this.code.getChromiumVersion(loadCodeVersion(vscodeVersion));
+		const codeVersion = loadCodeVersion(vscodeVersion);
+		const chromiumVersion = await this.code.getChromiumVersion(codeVersion);
+		// Chrome for Testing has no Linux ARM ChromeDriver: use the one Electron
+		// publishes for the exact Electron release VS Code bundles (#2180)
+		if (DriverUtil.getElectronChromeDriverArch()) {
+			const electronVersion = await this.code.getElectronVersion(codeVersion);
+			return await this.chrome.downloadElectronChromeDriver(electronVersion, chromiumVersion, noCache);
+		}
 		return await this.chrome.downloadChromeDriverForChromiumVersion(chromiumVersion, noCache);
 	}
 
@@ -290,10 +363,13 @@ export class ExTester {
 		setupOptions: Omit<SetupOptions, 'vscodeVersion'> = DEFAULT_SETUP_OPTIONS,
 		runOptions: Omit<RunOptions, 'vscodeVersion'> = DEFAULT_RUN_OPTIONS,
 	): Promise<number> {
-		// Fail before the slow downloads and VSIX install if TypeScript tests cannot be loaded.
-		// Patterns matching nothing yet (e.g. JS emitted by the extension build) are skipped here
-		// and still checked by the runner.
-		assertTypeScriptLoader(withLocators(expandTestFiles(toPatterns(testFilesPattern)), runOptions.customPageObjects));
+		// Fail before the slow downloads and VSIX install if TypeScript tests, or a TypeScript Mocha
+		// config passed explicitly, cannot be loaded. An auto-discovered config that cannot be loaded
+		// is skipped by the runner, so it is not checked here. Patterns matching nothing yet (e.g. JS
+		// emitted by the extension build) are skipped here and still checked by the runner.
+		const inputs = withLocators(expandTestFiles(toPatterns(testFilesPattern)), runOptions.customPageObjects);
+		const mochaConfig = runOptions.config;
+		assertTypeScriptLoader(mochaConfig && fs.existsSync(mochaConfig) ? [...inputs, mochaConfig] : inputs);
 		await this.setupRequirements(
 			{ ...setupOptions, vscodeVersion, settings: setupOptions.settings ?? runOptions.settings },
 			runOptions.offline,
@@ -338,3 +414,4 @@ export function loadCodeVersion(version: string | undefined): string {
 }
 
 export { type CustomPageObjectsOptions } from './util/codeUtil';
+export type { DomSnippet, FailureEnvironment, FailureReport, FailureSummary, FailureSummaryEntry } from './suite/failureReport';

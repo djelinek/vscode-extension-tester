@@ -15,72 +15,64 @@
  * limitations under the License.
  */
 /* eslint-disable no-redeclare */
-import { Func } from 'mocha';
-import { VSBrowser } from '../extester';
-import sanitize from 'sanitize-filename';
+import type { AsyncFunc, Func } from 'mocha';
+import { HookCallback, withScreenshot } from './hookScreenshots';
 
 type HookType = 'before' | 'beforeEach' | 'after' | 'afterEach';
 
-function vscodeBefore(fn: Function): void;
-function vscodeBefore(name: string, fn: Function): void;
+/*
+ * ExTester's hooks register Mocha's hook of the same kind, with a callback that takes a screenshot
+ * when it fails. `extest` now takes that screenshot for every hook, so Mocha's own hooks do the
+ * same and importing these is not needed. They are kept so that existing tests keep working.
+ *
+ * The overloads are those of Mocha's hook functions, one per kind of callback, so `this` is Mocha's
+ * context without an annotation, as in `beforeEach(async function () { this.timeout(5000); })`.
+ * A single overload for `Func | AsyncFunc` would leave `this` untyped in callbacks without `done`,
+ * and an extra overload for `Function` would hide the type errors in callbacks.
+ */
+
+function vscodeBefore(fn: Func): void;
+function vscodeBefore(fn: AsyncFunc): void;
+function vscodeBefore(name: string, fn: Func): void;
+function vscodeBefore(name: string, fn: AsyncFunc): void;
 function vscodeBefore(name?: any, fn?: any): void {
 	callHook('before', name, fn);
 }
 
-function vscodeBeforeEach(fn: Function): void;
-function vscodeBeforeEach(name: string, fn: Function): void;
+function vscodeBeforeEach(fn: Func): void;
+function vscodeBeforeEach(fn: AsyncFunc): void;
+function vscodeBeforeEach(name: string, fn: Func): void;
+function vscodeBeforeEach(name: string, fn: AsyncFunc): void;
 function vscodeBeforeEach(name?: any, fn?: any): void {
 	callHook('beforeEach', name, fn);
 }
 
-function vscodeAfter(fn: Function): void;
-function vscodeAfter(name: string, fn: Function): void;
+function vscodeAfter(fn: Func): void;
+function vscodeAfter(fn: AsyncFunc): void;
+function vscodeAfter(name: string, fn: Func): void;
+function vscodeAfter(name: string, fn: AsyncFunc): void;
 function vscodeAfter(name?: any, fn?: any): void {
 	callHook('after', name, fn);
 }
 
-function vscodeAfterEach(fn: Function): void;
-function vscodeAfterEach(name: string, fn: Function): void;
+function vscodeAfterEach(fn: Func): void;
+function vscodeAfterEach(fn: AsyncFunc): void;
+function vscodeAfterEach(name: string, fn: Func): void;
+function vscodeAfterEach(name: string, fn: AsyncFunc): void;
 function vscodeAfterEach(name?: any, fn?: any): void {
 	callHook('afterEach', name, fn);
 }
 
 /**
- * Create new function which wraps original function. The wrapper function
- * will be able to create screenshots in case of test crashes.
- * @param hookType hook name
- * @param fn callback function
- * @returns wrapped function capable of doing screenshots on callback failure
+ * The names of Mocha's function for each kind of hook: the BDD (and QUnit) name, then the TDD name.
+ * Mocha defines the functions of the interface that its `ui` option selects.
  */
-function createScreenshotCallbackFunction(name: string | undefined, hookType: HookType, fn: Function): Func {
-	const alternativeFileName: string = createAlternativeFileName(hookType);
-
-	return async function (this: Mocha.Context) {
-		try {
-			await fn.call(this);
-		} catch (e) {
-			if (this === undefined) {
-				throw e;
-			}
-			if (this.test === undefined) {
-				try {
-					await VSBrowser.instance.takeScreenshot(sanitize(alternativeFileName));
-				} catch (screenshotError) {
-					console.error(`Could not take screenshot. this.test is undefined. Reason:\n${screenshotError}\n\n`);
-				}
-				throw e;
-			}
-
-			try {
-				const titlePath = this.test.titlePath();
-				await VSBrowser.instance.takeScreenshot(sanitize(titlePath.join('.')));
-			} catch (screenshotError) {
-				console.error(`Could not take screenshot. Reason:\n${screenshotError}\n\n`);
-			}
-			throw e;
-		}
-	};
-}
+const mochaHookNames: Record<HookType, readonly [bdd: string, tdd: string]> = {
+	before: ['before', 'suiteSetup'],
+	beforeEach: ['beforeEach', 'setup'],
+	after: ['after', 'suiteTeardown'],
+	afterEach: ['afterEach', 'teardown'],
+};
 
 /**
  * Call Mocha hook function with given arguments.
@@ -88,7 +80,7 @@ function createScreenshotCallbackFunction(name: string | undefined, hookType: Ho
  * @param firstArgument hook description or a callback
  * @param secondArgument callback to be called or undefined
  */
-function callHook(hookType: HookType, firstArgument: string | Function | undefined, secondArgument: Function | undefined): void {
+function callHook(hookType: HookType, firstArgument: string | HookCallback | undefined, secondArgument: HookCallback | undefined): void {
 	/* Disallowed combinations */
 	if (typeof firstArgument === 'function' && secondArgument !== undefined) {
 		throw new Error(`${hookType}(func1, func2) If the first argument is a function, then the second argument must be undefined.`);
@@ -104,72 +96,35 @@ function callHook(hookType: HookType, firstArgument: string | Function | undefin
 	const fn = typeof firstArgument === 'function' ? firstArgument : secondArgument;
 
 	const hook = getHookFunction(hookType);
-	const callback = fn ? fn : () => {};
+	const callback = withScreenshot(fn ?? (() => {}));
 
 	if (name !== undefined) {
-		hook(name, createScreenshotCallbackFunction(name, hookType, callback));
+		hook(name, callback);
 	} else {
-		hook(createScreenshotCallbackFunction(name, hookType, callback));
+		hook(callback);
 	}
 }
 
 /**
- * Get hook function from hook name.
- * @param hookType name of wanted hook function
+ * Get Mocha's hook function of a kind of hook: the one of the BDD (or QUnit) interface, such as
+ * `before`, or else the one of the TDD interface, such as `suiteSetup`. Mocha defines the functions
+ * of one interface, the one its `ui` option selects, while it loads the test files.
+ * @param hookType kind of the wanted hook function
  * @returns hook function
  */
 function getHookFunction(hookType: HookType): Mocha.HookFunction {
-	switch (hookType) {
-		case 'before':
-			return before;
-		case 'beforeEach':
-			return beforeEach;
-		case 'after':
-			return after;
-		case 'afterEach':
-			return afterEach;
-		default:
-			throw new Error(`Unknown hook type "${hookType}".`);
+	const names = mochaHookNames[hookType];
+	if (names === undefined) {
+		throw new Error(`Unknown hook type "${hookType}".`);
 	}
-}
-
-/**
- * Create number generator [1..].
- */
-function* createScreenshotNameGenerator(): Generator<number, number, void> {
-	let counter = 1;
-
-	while (true) {
-		yield counter;
-		counter++;
+	const mochaGlobals = globalThis as unknown as Record<string, unknown>;
+	const name = names.find((candidate) => typeof mochaGlobals[candidate] === 'function');
+	if (name === undefined) {
+		throw new Error(
+			`Mocha defines neither ${names[0]}() nor ${names[1]}(). Call ExTester's hooks in a test file that Mocha loads with its BDD, TDD or QUnit interface.`,
+		);
 	}
+	return mochaGlobals[name] as Mocha.HookFunction;
 }
-
-/**
- * Create alternative filename if given hook does not have name.
- * @param hookType hook name
- * @returns alternative file name without extension
- */
-function createAlternativeFileName(hookType: HookType): string {
-	const generator = screenshotNameGenerators.get(hookType);
-
-	if (generator) {
-		return `${hookType} ${generator.next().value}`;
-	} else {
-		throw new Error(`Unknown mocha hook type "${hookType}".`);
-	}
-}
-
-/**
- * Create number generator for each callback.
- */
-const screenshotNameGenerators = new Map(
-	Object.entries({
-		before: createScreenshotNameGenerator(),
-		beforeEach: createScreenshotNameGenerator(),
-		after: createScreenshotNameGenerator(),
-		afterEach: createScreenshotNameGenerator(),
-	}),
-);
 
 export { vscodeBefore as before, vscodeBeforeEach as beforeEach, vscodeAfter as after, vscodeAfterEach as afterEach };

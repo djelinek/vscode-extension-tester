@@ -88,10 +88,11 @@ export class Download {
 
 	/**
 	 * Fetch text content from a URL and parse it as JSON.
+	 * @param headers request headers on top of the defaults
 	 */
-	static async getJSON<T = unknown>(uri: string): Promise<T> {
+	static async getJSON<T = unknown>(uri: string, headers: Record<string, string> = {}): Promise<T> {
 		const got = (await import('got')).default;
-		const body = await got(uri, options).text();
+		const body = await got(uri, { ...options, headers: { ...options.headers, ...headers } }).text();
 		return JSON.parse(body) as T;
 	}
 

@@ -16,8 +16,8 @@
  */
 
 /**
- * This test suite verifies the UI components and functionality of the ExTester Runner extension's test views.
- * It performs UI-based tests to ensure that the Tests, Screenshots, and Logs views are properly displayed,
+ * This test suite verifies the views of the ExTester Runner extension in VS Code's Testing view.
+ * It performs UI-based tests to ensure that the Test Explorer, Screenshots, Reports and Logs views are displayed,
  * contain the correct elements, and show appropriate messages when no data is present.
  */
 
@@ -25,36 +25,60 @@ import { ViewSection } from 'vscode-extension-tester';
 import {
 	SCREENSHOTS_VIEW,
 	SCREENSHOTS_VIEW_NO_SCREENSHOTS,
-	TESTS_VIEW_NO_TESTS,
-	TESTS_VIEW,
+	TEST_EXPLORER_SECTION,
 	LOGS_VIEW,
 	LOGS_VIEW_NO_LOGS,
 	COLLAPSE_ALL_BTN,
-	TEST_VIEW_REFRESH_BTN,
 	SCREENSHOTS_VIEW_REFRESH_BTN,
 	SCREENSHOTS_VIEW_REVEAL_BTN,
 	SCREENSHOTS_VIEW_CLEAR_BTN,
+	REPORTS_VIEW,
+	REPORTS_VIEW_NO_REPORTS,
+	REPORTS_VIEW_REFRESH_BTN,
+	REPORTS_VIEW_REVEAL_BTN,
+	REPORTS_VIEW_CLEAR_BTN,
 	LOGS_VIEW_REFRESH_BTN,
 	LOGS_VIEW_REVEAL_BTN,
 	LOGS_VIEW_CLEAR_BTN,
 	TEMP_FOLDER_SETTINGS_ID,
-	getSection,
+	getTestingSection,
 	updateSettings,
 } from './utils/testUtils';
 import { assert } from 'chai';
+
+/** What an empty resource view (Screenshots, Reports, Logs) shows. */
+interface ResourceView {
+	title: string;
+	/** Start of the welcome content of the empty view. */
+	empty: string;
+	/** Labels of the Refresh, Reveal and Clear buttons. */
+	buttons: [refresh: string, reveal: string, clear: string];
+}
+
+const RESOURCE_VIEWS: ResourceView[] = [
+	{
+		title: SCREENSHOTS_VIEW,
+		empty: SCREENSHOTS_VIEW_NO_SCREENSHOTS,
+		buttons: [SCREENSHOTS_VIEW_REFRESH_BTN, SCREENSHOTS_VIEW_REVEAL_BTN, SCREENSHOTS_VIEW_CLEAR_BTN],
+	},
+	{ title: REPORTS_VIEW, empty: REPORTS_VIEW_NO_REPORTS, buttons: [REPORTS_VIEW_REFRESH_BTN, REPORTS_VIEW_REVEAL_BTN, REPORTS_VIEW_CLEAR_BTN] },
+	{ title: LOGS_VIEW, empty: LOGS_VIEW_NO_LOGS, buttons: [LOGS_VIEW_REFRESH_BTN, LOGS_VIEW_REVEAL_BTN, LOGS_VIEW_CLEAR_BTN] },
+];
 
 /**
  * Test suite for empty views
  * Verifies the correct display and functionality of all views when no data is present
  */
 describe('Empty View Tests', function () {
+	this.timeout(30000);
+
 	/**
 	 * Setup function that runs before all tests
 	 * Configures a temporary folder for test data and ensures a clean editor state
 	 */
 	before(async function () {
 		this.timeout(10000);
-		const testValue = `temp-${Math.random().toString(36).substring(2, 10)}`; // random folder for empty logs and screenshots
+		const testValue = `temp-${Math.random().toString(36).substring(2, 10)}`; // random folder for empty logs, reports and screenshots
 		await updateSettings(TEMP_FOLDER_SETTINGS_ID, testValue);
 	});
 
@@ -68,167 +92,60 @@ describe('Empty View Tests', function () {
 	});
 
 	/**
-	 * Test suite for the Tests view
-	 * Verifies the correct display and functionality of the Tests view panel
+	 * Test suite for the Test Explorer of the Testing view
+	 * The ExTester tests are listed there; the parser suite checks the tree itself.
 	 */
-	describe('UI Tests view', function () {
-		let section: ViewSection;
-
-		/**
-		 * Setup function that runs before each test in this suite
-		 * Retrieves the Tests view section
-		 */
-		before(async function () {
-			section = await getSection(0);
-		});
-
-		/**
-		 * Verifies that the Tests view has the correct title
-		 */
-		it('has right title', async function () {
-			const title = await section.getTitle();
-			assert.equal(title, TESTS_VIEW);
-		});
-
-		/**
-		 * Verifies that the Tests view shows the correct message when no tests are present
-		 */
-		it('shows no tests message', async function () {
-			const visibleItems = await section.getVisibleItems();
-			assert.equal(visibleItems.length, 1);
-
-			const item = visibleItems[0];
-			assert.equal(await item.getText(), TESTS_VIEW_NO_TESTS);
-		});
-
-		/**
-		 * Verifies that the Tests view has the correct action buttons with proper labels and states
-		 */
-		it('action buttons are correct', async function () {
-			const actions = await section.getActions();
-			assert.equal(actions.length, 2);
-
-			const [refreshBtn, collapseBtn] = actions;
-
-			assert.equal(await refreshBtn.getLabel(), TEST_VIEW_REFRESH_BTN);
-			assert.equal(await refreshBtn.isEnabled(), true);
-
-			assert.equal(await collapseBtn.getLabel(), COLLAPSE_ALL_BTN);
-			assert.equal(await collapseBtn.isEnabled(), false);
+	describe('Test Explorer', function () {
+		it('is shown in the Testing view', async function () {
+			const section = await getTestingSection(TEST_EXPLORER_SECTION);
+			assert.equal(await section.getTitle(), TEST_EXPLORER_SECTION);
 		});
 	});
 
-	/**
-	 * Test suite for the Screenshots view
-	 * Verifies the correct display and functionality of the Screenshots view panel
-	 */
-	describe('Screenshots view', function () {
-		let section: ViewSection;
-
+	for (const view of RESOURCE_VIEWS) {
 		/**
-		 * Setup function that runs before each test in this suite
-		 * Retrieves the Screenshots view section
+		 * Verifies the correct display and functionality of a resource view panel
 		 */
-		before(async function () {
-			section = await getSection(1);
+		describe(`${view.title} view`, function () {
+			let section: ViewSection;
+
+			before(async function () {
+				section = await getTestingSection(view.title);
+				await section.expand();
+			});
+
+			it('has right title', async function () {
+				const title = await section.getTitle();
+				assert.equal(title, view.title);
+			});
+
+			it('shows no tests message', async function () {
+				// An empty view shows welcome content that explains why it is empty.
+				const welcome = await section.findWelcomeContent();
+				assert.ok(welcome, `${view.title} view should show welcome content`);
+				const [firstSection] = await welcome.getTextSections();
+				assert.ok(firstSection?.startsWith(view.empty), `Unexpected welcome content: ${firstSection}`);
+			});
+
+			it('action buttons are correct', async function () {
+				const actions = await section.getActions();
+				assert.equal(actions.length, 4);
+
+				const [refreshBtn, revealBtn, clearBtn, collapseBtn] = actions;
+				const [refresh, reveal, clear] = view.buttons;
+
+				assert.equal(await refreshBtn.getLabel(), refresh);
+				assert.equal(await refreshBtn.isEnabled(), true);
+
+				assert.equal(await revealBtn.getLabel(), reveal);
+				assert.equal(await revealBtn.isEnabled(), true);
+
+				assert.equal(await clearBtn.getLabel(), clear);
+				assert.equal(await clearBtn.isEnabled(), true);
+
+				assert.equal(await collapseBtn.getLabel(), COLLAPSE_ALL_BTN);
+				assert.equal(await collapseBtn.isEnabled(), false);
+			});
 		});
-
-		/**
-		 * Verifies that the Screenshots view has the correct title
-		 */
-		it('has right title', async function () {
-			const title = await section.getTitle();
-			assert.equal(title, SCREENSHOTS_VIEW);
-		});
-
-		/**
-		 * Verifies that the Screenshots view shows the correct message when no screenshots are present
-		 */
-		it('shows no tests message', async function () {
-			const visibleItems = await section.getVisibleItems();
-			assert.equal(visibleItems.length, 1);
-
-			const item = visibleItems[0];
-			assert.equal(await item.getText(), SCREENSHOTS_VIEW_NO_SCREENSHOTS);
-		});
-
-		/**
-		 * Verifies that the Screenshots view has the correct action buttons with proper labels and states
-		 */
-		it('action buttons are correct', async function () {
-			const actions = await section.getActions();
-			assert.equal(actions.length, 4);
-
-			const [refreshBtn, revealBtn, clearBtn, collapseBtn] = actions;
-
-			assert.equal(await refreshBtn.getLabel(), SCREENSHOTS_VIEW_REFRESH_BTN);
-			assert.equal(await refreshBtn.isEnabled(), true);
-
-			assert.equal(await revealBtn.getLabel(), SCREENSHOTS_VIEW_REVEAL_BTN);
-			assert.equal(await revealBtn.isEnabled(), true);
-
-			assert.equal(await clearBtn.getLabel(), SCREENSHOTS_VIEW_CLEAR_BTN);
-			assert.equal(await clearBtn.isEnabled(), true);
-
-			assert.equal(await collapseBtn.getLabel(), COLLAPSE_ALL_BTN);
-			assert.equal(await collapseBtn.isEnabled(), false);
-		});
-	});
-
-	/**
-	 * Test suite for the Logs view
-	 * Verifies the correct display and functionality of the Logs view panel
-	 */
-	describe('Logs view', function () {
-		let section: ViewSection;
-
-		/**
-		 * Setup function that runs before each test in this suite
-		 * Retrieves the Logs view section
-		 */
-		before(async function () {
-			section = await getSection(2);
-		});
-
-		/**
-		 * Verifies that the Logs view has the correct title
-		 */
-		it('has right title', async function () {
-			const title = await section.getTitle();
-			assert.equal(title, LOGS_VIEW);
-		});
-
-		/**
-		 * Verifies that the Logs view shows the correct message when no logs are present
-		 */
-		it('shows no tests message', async function () {
-			const visibleItems = await section.getVisibleItems();
-			assert.equal(visibleItems.length, 1);
-
-			const item = visibleItems[0];
-			assert.equal(await item.getText(), LOGS_VIEW_NO_LOGS);
-		});
-
-		/**
-		 * Verifies that the Logs view has the correct action buttons with proper labels and states
-		 */
-		it('action buttons are correct', async function () {
-			const actions = await section.getActions();
-			assert.equal(actions.length, 4);
-
-			const [refreshBtn, revealBtn, clearBtn, collapseBtn] = actions;
-
-			assert.equal(await refreshBtn.getLabel(), LOGS_VIEW_REFRESH_BTN);
-			assert.equal(await refreshBtn.isEnabled(), true);
-
-			assert.equal(await revealBtn.getLabel(), LOGS_VIEW_REVEAL_BTN);
-			assert.equal(await revealBtn.isEnabled(), true);
-
-			assert.equal(await clearBtn.getLabel(), LOGS_VIEW_CLEAR_BTN);
-			assert.equal(await clearBtn.isEnabled(), true);
-
-			assert.equal(await collapseBtn.getLabel(), COLLAPSE_ALL_BTN);
-			assert.equal(await collapseBtn.isEnabled(), false);
-		});
-	});
+	}
 });

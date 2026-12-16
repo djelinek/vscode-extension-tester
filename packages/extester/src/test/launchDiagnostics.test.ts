@@ -21,6 +21,7 @@ import * as path from 'path';
 import * as fs from 'fs-extra';
 import {
 	browserLaunchEnvironment,
+	detectLaunchProblems,
 	extractBrowserOutput,
 	findLatestMainLog,
 	formatLaunchFailure,
@@ -83,6 +84,11 @@ describe('launchDiagnostics.browserLaunchEnvironment', () => {
 	it('drops Electron variables that break a browser launch, case-insensitively', () => {
 		const env = browserLaunchEnvironment({ PATH: '/bin', ELECTRON_RUN_AS_NODE: '1', electron_no_attach_console: '1', HOME: '/h', EMPTY: undefined });
 		assert.deepStrictEqual(env, { PATH: '/bin', HOME: '/h' });
+	});
+
+	it('drops variables that make VS Code ignore --user-data-dir (#2072)', () => {
+		const env = browserLaunchEnvironment({ PATH: '/bin', VSCODE_PORTABLE: '/portable/data', VSCODE_APPDATA: '/appdata', VSCODE_CWD: '/w' });
+		assert.deepStrictEqual(env, { PATH: '/bin', VSCODE_CWD: '/w' });
 	});
 
 	it('does not modify the source environment', () => {
@@ -148,26 +154,65 @@ describe('launchDiagnostics file helpers', () => {
 		crashesDir: path.join(root, 'crashes'),
 		launchStartedMs: Date.now() - 1_000,
 		platform,
+		env: { DISPLAY: ':99' } as NodeJS.ProcessEnv,
 	});
 
 	it('formatLaunchFailure includes VS Code output, main log tail, crash dumps and causes', () => {
 		fs.writeFileSync(path.join(root, 'chromedriver.log'), LOG);
 		fs.outputFileSync(path.join(root, 'settings', 'logs', 's1', 'main.log'), 'line a\n\nline b\n');
 		fs.outputFileSync(path.join(root, 'crashes', 'reports', 'a.dmp'), '');
+		fs.outputFileSync(path.join(root, 'crashes', 'settings.dat'), '');
 		const message = formatLaunchFailure(context('linux'));
 		assert.match(message, /ChromeDriver reported: session not created: Chrome failed to start: crashed\.\n/);
 		assert.match(message, /VS Code output \(from .*chromedriver\.log\):\n {2}\[main\] Sending env to running instance\.\.\.\n {2}node: bad option/);
 		assert.match(message, /VS Code main log \(.*main\.log\):\n {2}line a\n {2}line b/);
 		assert.match(message, /Crash dumps written during launch:\n {2}.*a\.dmp/);
+		assert.doesNotMatch(message, /settings\.dat/);
 		assert.match(message, /Common causes:/);
 		assert.doesNotMatch(message, /on Windows/);
+		assert.doesNotMatch(message, /Detected:/);
 	});
 
 	it('formatLaunchFailure explains the Windows "crashed" wording and copes with a missing log', () => {
 		const message = formatLaunchFailure(context('win32'));
 		assert.match(message, /on Windows ChromeDriver reports almost any non-zero exit code as "crashed"/);
-		assert.match(message, /VS Code printed nothing before exiting/);
+		assert.match(message, /VS Code printed nothing during launch/);
 		assert.match(message, /Visual C\+\+ runtime/);
 		assert.doesNotMatch(message, /main log|Crash dumps/);
+	});
+
+	it('formatLaunchFailure does not claim VS Code exited when ChromeDriver timed out (#2072)', () => {
+		const error = new Error("session not created: DevToolsActivePort file doesn't exist");
+		const message = formatLaunchFailure({ ...context('win32'), error });
+		assert.match(message, /^VS Code did not finish starting: ChromeDriver gave up waiting/);
+		assert.match(message, /Detected:\n {2}- VS Code was still running when ChromeDriver stopped waiting for the DevToolsActivePort file/);
+		assert.doesNotMatch(message, /exited during launch|reports almost any non-zero exit code/);
+	});
+
+	it('formatLaunchFailure points at a missing display and the misleading "user data directory" wording (#1840)', () => {
+		const error = new Error(
+			"session not created: probably user data directory is already in use, please specify a unique value for --user-data-dir argument, or don't use --user-data-dir",
+		);
+		const message = formatLaunchFailure({ ...context('linux'), error, env: {} as NodeJS.ProcessEnv });
+		assert.match(message, /Detected:\n {2}- Neither DISPLAY nor WAYLAND_DISPLAY is set.*xvfb-run/);
+		assert.match(message, /\n {2}- ChromeDriver says the user data directory is "already in use"/);
+	});
+});
+
+describe('launchDiagnostics.detectLaunchProblems', () => {
+	const exited = 'session not created: Chrome instance exited.';
+
+	it('reports a missing display only on Linux', () => {
+		assert.strictEqual(detectLaunchProblems(exited, 'linux', {} as NodeJS.ProcessEnv).length, 1);
+		assert.deepStrictEqual(detectLaunchProblems(exited, 'linux', { DISPLAY: ':99' } as NodeJS.ProcessEnv), []);
+		assert.deepStrictEqual(detectLaunchProblems(exited, 'linux', { WAYLAND_DISPLAY: 'wayland-0' } as NodeJS.ProcessEnv), []);
+		assert.deepStrictEqual(detectLaunchProblems(exited, 'darwin', {} as NodeJS.ProcessEnv), []);
+		assert.deepStrictEqual(detectLaunchProblems(exited, 'win32', {} as NodeJS.ProcessEnv), []);
+	});
+
+	it('explains the "user data directory is already in use" wording on any platform', () => {
+		const problems = detectLaunchProblems('session not created: probably user data directory is already in use', 'darwin', {} as NodeJS.ProcessEnv);
+		assert.strictEqual(problems.length, 1);
+		assert.match(problems[0], /reports that for any VS Code exit during launch/);
 	});
 });
